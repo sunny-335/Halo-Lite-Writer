@@ -25,7 +25,7 @@
 | UI 组件 | Vant 4（按需引入，CSS 变量定制为白/灰） |
 | 样式 | TailwindCSS（移动端优先） |
 
-构建产物为纯静态文件，运行时不需要 Node 服务，也不包含任何后端或代理逻辑。
+构建产物为纯静态文件，运行时不需要 Node 服务。镜像中的 Nginx 可选地承担 `/halo-api` 转发（由 `HALO_UPSTREAM` 开启），本身不存储任何数据。
 
 ---
 
@@ -38,9 +38,24 @@
         └────────────── 转发到 Halo 根路径 ──────────────┘
 ```
 
-这样做的原因：浏览器不直连 Halo，避免跨域与凭据暴露；部署时由**你自己的 Web 服务器**把 `/halo-api/*` 反代到真实 Halo 地址。应用容器本身**不处理任何代理**——未配置反代时，容器会对 `/halo-api/*` 直接返回 `502`，并提示 `Halo reverse proxy is not configured`。
+这样做的原因：浏览器不直连 Halo，避免跨域与凭据暴露。`/halo-api/*` 必须被转发到真实 Halo 地址，有两种方式：
 
-推荐的拓扑：`writer.example.com` 托管本应用，`/halo-api` 反代到 `https://blog.example.com`。
+| 方式 | 做法 | 适用场景 |
+| --- | --- | --- |
+| **容器内置反代**（推荐） | 启动容器时设置 `HALO_UPSTREAM`，容器启动脚本据此生成 `/halo-api` 转发规则 | 单容器即可跑通，无需额外配置 Web 服务器 |
+| **外部反代** | 由宿主机 Nginx / Caddy / 宝塔把 `/halo-api/*` 转给 Halo，容器不设 `HALO_UPSTREAM` | 已有统一网关，或需要复用现成证书与鉴权策略 |
+
+两者都不做时，容器会对 `/halo-api/*` 返回 `502` 与 `Halo reverse proxy is not configured`，这是**预期行为**，不是崩溃。
+
+推荐的拓扑：`writer.example.com` 托管本应用，`/halo-api` 转发到 `https://blog.example.com`。
+
+### 环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `HALO_UPSTREAM` | 空 | Halo 站点地址，如 `https://blog.example.com`。设置后容器内 Nginx 把 `/halo-api/*` 转发到该地址；留空则返回 502 |
+
+`HALO_UPSTREAM` 的解析发生在容器启动时（静态 `proxy_pass`）。若 Halo 的 IP 发生变化，重启容器即可重新解析。也支持带子路径的地址，例如 `https://example.com/halo`，此时 `/halo-api/x` 会被转发到 `https://example.com/halo/x`。
 
 ---
 
@@ -59,10 +74,13 @@ docker run -d \
   --name halo-lite-writer \
   --restart unless-stopped \
   -p 8080:80 \
+  -e HALO_UPSTREAM=https://nxxy335.top \
   ghcr.io/sunny-335/halo-lite-writer:latest
 ```
 
-容器内是 Nginx，监听 `80`，自带 `/healthz` 健康检查。启动后访问 `http://服务器IP:8080` 即可写作（Halo 相关功能需先完成反向代理）。
+`HALO_UPSTREAM` 换成你自己的 Halo 站点地址即可，容器内会自动生成 `/halo-api` 转发规则，这是最省事的跑通方式。省略该变量则只托管静态页面，Halo 相关功能会返回 502。
+
+容器内是 Nginx，监听 `80`，自带 `/healthz` 健康检查。启动后访问 `http://服务器IP:8080` 即可写作。
 
 可用标签：
 
@@ -80,9 +98,9 @@ docker run -d \
 echo "$GITHUB_TOKEN" | docker login ghcr.io -u sunny-335 --password-stdin
 ```
 
-### 方式二：Docker Run + Nginx 反向代理（完整可用）
+### 方式二：外部反向代理（不设置 HALO_UPSTREAM）
 
-只跑容器还不够，需要把 `/halo-api` 转给 Halo。宿主机 Nginx 示例：
+已有统一网关时使用：容器保持纯净，只托管静态文件，`/halo-api` 由外层转发。宿主机 Nginx 示例：
 
 ```nginx
 server {
@@ -132,6 +150,8 @@ writer.example.com {
 ```
 
 > 若 Halo 与本应用部署在同一台机器，也可以把 `proxy_pass` 指向 `http://127.0.0.1:8090`（Halo 默认端口）。
+
+> 外部反代与 `HALO_UPSTREAM` 同时存在也不会冲突：外层先命中 `/halo-api/`，请求不会到达容器。两者只需保留一个。
 
 ### 方式三：Docker Compose
 
@@ -192,6 +212,22 @@ server {
 docker compose up -d
 ```
 
+如果不想额外维护一个 gateway 容器，可以只保留 `writer` 并直接指定上游（容器内的 Nginx 同时负责静态文件与 `/halo-api` 转发）：
+
+```yaml
+services:
+  writer:
+    image: ghcr.io/sunny-335/halo-lite-writer:latest
+    container_name: halo-lite-writer
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    environment:
+      HALO_UPSTREAM: https://nxxy335.top
+```
+
+此时无需 `gateway.conf`，访问 `http://服务器IP:8080` 即可。
+
 ### 方式四：源码自行构建镜像
 
 ```bash
@@ -202,7 +238,7 @@ docker build -t halo-lite-writer:local .
 docker run -d --name halo-lite-writer -p 8080:80 halo-lite-writer:local
 ```
 
-Dockerfile 为多阶段构建：Node 22 中执行 `npm ci` → `npm run test` → `npm run build`，再把 `dist` 复制进 `nginx:1.27-alpine`。构建失败会直接终止，不会产出坏镜像。
+Dockerfile 为多阶段构建：Node 22 中执行 `npm ci` → `npm run test` → `npm run build`，再把 `dist` 复制进 `nginx:1.27-alpine`。构建失败会直接终止，不会产出坏镜像。运行时由 `/docker-entrypoint.d/50-halo-upstream.sh` 根据 `HALO_UPSTREAM` 生成 `/halo-api` 配置，并用 `nginx -t` 校验后启动。
 
 ### 方式五：静态托管（Vercel / Netlify / 对象存储 / 自有 Nginx）
 
@@ -422,7 +458,12 @@ src/
 
 **附件或文章操作返回 502，提示 `Halo reverse proxy is not configured`**
 
-容器没有代理能力。请按「方式二」在外部 Web 服务器把 `/halo-api/*` 反代到 Halo，或检查反代是否漏掉了该前缀。
+`/halo-api/*` 没有被转发到 Halo。二选一：
+
+1. 容器启动时加上 `-e HALO_UPSTREAM=https://你的Halo地址`，然后重启容器；
+2. 或按「方式二」在外部 Web 服务器反代 `/halo-api/*`。
+
+如果是改了 `HALO_UPSTREAM` 之后仍报错，检查 `docker logs halo-lite-writer` 首行是否输出 `/halo-api -> ...`，以及 Halo 地址是否可从容器内访问（`docker exec halo-lite-writer wget -qO- https://你的Halo地址/actuator/health`）。
 
 **测试连接失败：`无法连接 Halo，请检查网络与反向代理配置`**
 
