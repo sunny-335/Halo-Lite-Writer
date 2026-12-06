@@ -1,0 +1,263 @@
+import { ref } from 'vue'
+import { defineStore } from 'pinia'
+import { showFailToast, showLoadingToast, showSuccessToast } from 'vant'
+import type { Draft, DraftSnapshot, HaloPost, PendingAction } from '../types'
+import { db, deleteDraftRecord, listDrafts, listSnapshots, saveDraftRecord } from '../db'
+import { createId } from '../lib/utils'
+import { saveDraftToHalo } from '../lib/halo'
+import { useSettingsStore } from './settings'
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
+function emptyContent(): object {
+  return { type: 'doc', content: [{ type: 'paragraph' }] }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : '操作失败，请重试'
+}
+
+export const useDraftStore = defineStore('drafts', () => {
+  const drafts = ref<Draft[]>([])
+  const currentDraft = ref<Draft | null>(null)
+  const initialized = ref(false)
+  const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
+
+  async function refreshList(): Promise<void> {
+    drafts.value = await listDrafts()
+  }
+
+  async function initialize(): Promise<void> {
+    if (initialized.value) return
+    const interrupted = await db.drafts.where('syncStatus').equals('syncing').toArray()
+    for (const draft of interrupted) {
+      draft.syncStatus = 'error'
+      draft.lastSyncError = '上次同步被中断，请重试'
+      await saveDraftRecord(draft, false)
+    }
+    await refreshList()
+    initialized.value = true
+  }
+
+  function replaceInList(draft: Draft): void {
+    const index = drafts.value.findIndex((item) => item.id === draft.id)
+    const copy = clone(draft)
+    if (index >= 0) drafts.value.splice(index, 1, copy)
+    else drafts.value.unshift(copy)
+    drafts.value.sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  async function createDraft(): Promise<Draft> {
+    const id = createId()
+    const now = Date.now()
+    const draft: Draft = {
+      id,
+      postName: `writer-${id}`,
+      title: '',
+      slug: '',
+      html: '',
+      json: emptyContent(),
+      categories: [],
+      tags: [],
+      createdAt: now,
+      updatedAt: now,
+      syncStatus: 'local',
+      scrollTop: 0,
+    }
+    await saveDraftRecord(draft, false)
+    currentDraft.value = clone(draft)
+    replaceInList(draft)
+    saveState.value = 'saved'
+    return draft
+  }
+
+  async function openDraft(id: string): Promise<Draft> {
+    const draft = await db.drafts.get(id)
+    if (!draft) throw new Error('草稿不存在或已被删除')
+    currentDraft.value = clone(draft)
+    saveState.value = 'saved'
+    return draft
+  }
+
+  async function ensureDraft(id?: string): Promise<Draft> {
+    await initialize()
+    if (id && currentDraft.value?.id !== id) return openDraft(id)
+    if (currentDraft.value) return currentDraft.value
+    return createDraft()
+  }
+
+  function markDirty(): void {
+    if (!currentDraft.value) return
+    currentDraft.value.syncStatus = 'local'
+    currentDraft.value.updatedAt = Date.now()
+    currentDraft.value.lastSyncError = undefined
+    saveState.value = 'idle'
+  }
+
+  async function persistCurrent(feedback = false): Promise<void> {
+    if (!currentDraft.value) return
+    saveState.value = 'saving'
+    try {
+      const copy = clone(currentDraft.value)
+      await saveDraftRecord(copy)
+      replaceInList(copy)
+      saveState.value = 'saved'
+      if (feedback) showSuccessToast('已保存到本机')
+    } catch (error) {
+      saveState.value = 'error'
+      if (feedback) showFailToast(errorMessage(error))
+      else console.error('Failed to save local draft', error)
+    }
+  }
+
+  async function removeDraft(id: string): Promise<void> {
+    await deleteDraftRecord(id)
+    if (currentDraft.value?.id === id) currentDraft.value = null
+    await refreshList()
+  }
+
+  async function getSnapshots(draftId: string): Promise<DraftSnapshot[]> {
+    return listSnapshots(draftId)
+  }
+
+  async function restoreSnapshot(snapshotId: string): Promise<Draft> {
+    const snapshot = await db.snapshots.get(snapshotId)
+    if (!snapshot) throw new Error('该版本不存在')
+    const draft = await db.drafts.get(snapshot.draftId)
+    if (!draft) throw new Error('原草稿不存在')
+
+    const restored: Draft = {
+      ...draft,
+      title: snapshot.title,
+      html: snapshot.html,
+      json: snapshot.json,
+      categories: [...snapshot.categories],
+      tags: [...snapshot.tags],
+      cursor: snapshot.cursor,
+      scrollTop: snapshot.scrollTop,
+      updatedAt: Date.now(),
+      syncStatus: 'local',
+      pendingAction: undefined,
+      lastSyncError: undefined,
+    }
+    await saveDraftRecord(restored)
+    currentDraft.value = clone(restored)
+    replaceInList(restored)
+    saveState.value = 'saved'
+    return restored
+  }
+
+  function setSyncState(draft: Draft, status: Draft['syncStatus'], pendingAction?: PendingAction): void {
+    draft.syncStatus = status
+    draft.pendingAction = pendingAction
+    if (currentDraft.value?.id === draft.id) {
+      currentDraft.value.syncStatus = status
+      currentDraft.value.pendingAction = pendingAction
+    }
+    replaceInList(draft)
+  }
+
+  async function syncDraft(id: string, publish = false, feedback = true): Promise<boolean> {
+    const source = currentDraft.value?.id === id ? currentDraft.value : await db.drafts.get(id)
+    if (!source) {
+      if (feedback) showFailToast('草稿不存在')
+      return false
+    }
+    const draft = clone(source)
+    const action: PendingAction = publish ? 'publish' : 'save'
+    setSyncState(draft, 'syncing', action)
+    await saveDraftRecord(draft, false)
+    const loading = feedback ? showLoadingToast({
+      message: publish ? '正在发布…' : '正在同步…',
+      forbidClick: true,
+      duration: 0,
+    }) : null
+
+    try {
+      const settings = useSettingsStore()
+      const result = await saveDraftToHalo(draft, settings.config, publish)
+      const active = currentDraft.value?.id === id ? currentDraft.value : null
+      const changedDuringSync = active !== null && active.updatedAt !== draft.updatedAt
+      const resultDraft = active && changedDuringSync ? clone(active) : draft
+      resultDraft.slug = draft.slug
+      resultDraft.syncStatus = changedDuringSync ? 'local' : result.published ? 'published' : 'saved'
+      resultDraft.lastSyncedAt = Date.now()
+      resultDraft.pendingAction = undefined
+      resultDraft.lastSyncError = undefined
+      resultDraft.remotePermalink = result.permalink ?? resultDraft.remotePermalink
+      if (active) Object.assign(active, clone(resultDraft))
+      await saveDraftRecord(resultDraft, false)
+      replaceInList(resultDraft)
+      loading?.close()
+      if (feedback) showSuccessToast(publish ? '文章已发布' : '已同步到 Halo')
+      return true
+    } catch (error) {
+      const message = errorMessage(error)
+      const active = currentDraft.value?.id === id ? currentDraft.value : null
+      const resultDraft = active && active.updatedAt !== draft.updatedAt ? clone(active) : draft
+      resultDraft.syncStatus = 'error'
+      resultDraft.pendingAction = action
+      resultDraft.lastSyncError = message
+      if (active) Object.assign(active, clone(resultDraft))
+      await saveDraftRecord(resultDraft, false)
+      replaceInList(resultDraft)
+      loading?.close()
+      if (feedback) showFailToast(message)
+      return false
+    }
+  }
+
+  async function retryFailed(): Promise<void> {
+    const failed = drafts.value.filter((draft) => draft.syncStatus === 'error' && draft.pendingAction)
+    for (const draft of failed) {
+      await syncDraft(draft.id, draft.pendingAction === 'publish', false)
+    }
+  }
+
+  async function importRemotePost(post: HaloPost, html: string): Promise<Draft> {
+    const existing = await db.drafts.where('postName').equals(post.metadata.name).first()
+    const now = Date.now()
+    const draft: Draft = {
+      id: existing?.id ?? createId(),
+      postName: post.metadata.name,
+      title: post.spec.title,
+      slug: post.spec.slug,
+      html,
+      json: existing?.json ?? emptyContent(),
+      categories: [...(post.spec.categories ?? [])],
+      tags: [...(post.spec.tags ?? [])],
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      lastSyncedAt: now,
+      syncStatus: post.spec.publish ? 'published' : 'saved',
+      remotePermalink: post.status?.permalink,
+      scrollTop: 0,
+    }
+    await saveDraftRecord(draft)
+    currentDraft.value = clone(draft)
+    replaceInList(draft)
+    return draft
+  }
+
+  return {
+    drafts,
+    currentDraft,
+    initialized,
+    saveState,
+    initialize,
+    refreshList,
+    createDraft,
+    openDraft,
+    ensureDraft,
+    markDirty,
+    persistCurrent,
+    removeDraft,
+    getSnapshots,
+    restoreSnapshot,
+    syncDraft,
+    retryFailed,
+    importRemotePost,
+  }
+})

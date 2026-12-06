@@ -1,0 +1,170 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color: #18181b;
+  background: #fafafa;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  --van-primary-color: #18181b;
+  --van-blue: #18181b;
+  --van-red: #dc2626;
+  --van-text-color: #18181b;
+  --van-text-color-2: #71717a;
+  --van-text-color-3: #a1a1aa;
+  --van-border-color: #e4e4e7;
+  --van-background: #fafafa;
+  --van-background-2: #ffffff;
+  --van-radius-md: 12px;
+  --van-radius-lg: 12px;
+  --van-button-primary-background: #18181b;
+  --van-button-primary-border-color: #18181b;
+  --van-button-default-background: #ffffff;
+  --van-field-input-text-color: #18181b;
+  --van-field-placeholder-text-color: #a1a1aa;
+  --van-toast-background: rgba(24, 24, 27, 0.92);
+  --van-toast-radius: 12px;
+  --van-popup-round-radius: 12px;
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+button,
+a,
+input {
+  touch-action: manipulation;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible {
+  outline: 2px solid #52525b;
+  outline-offset: 2px;
+}
+
+.safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.writer-editor .ProseMirror {
+  min-height: 100%;
+  outline: none;
+  color: #27272a;
+  font-size: 17px;
+  line-height: 1.85;
+  word-break: break-word;
+}
+
+.writer-editor .ProseMirror > *:first-child {
+  margin-top: 0;
+}
+
+.writer-editor .ProseMirror p {
+  margin: 0 0 1.15em;
+}
+
+.writer-editor .ProseMirror h1,
+.writer-editor .ProseMirror h2,
+.writer-editor .ProseMirror h3,
+.writer-editor .ProseMirror h4,
+.writer-editor .ProseMirror h5,
+.writer-editor .ProseMirror h6 {
+  margin: 1.65em 0 0.7em;
+  color: #18181b;
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+}
+
+.writer-editor .ProseMirror h1 { font-size: 2em; }
+.writer-editor .ProseMirror h2 { font-size: 1.6em; }
+.writer-editor .ProseMirror h3 { font-size: 1.35em; }
+.writer-editor .ProseMirror h4 { font-size: 1.18em; }
+.writer-editor .ProseMirror h5 { font-size: 1.05em; }
+.writer-editor .ProseMirror h6 { font-size: 0.95em; color: #52525b; }
+
+.writer-editor .ProseMirror ul,
+.writer-editor .ProseMirror ol {
+  margin: 0 0 1.25em;
+  padding-left: 1.5em;
+}
+
+.writer-editor .ProseMirror blockquote {
+  margin: 1.5em 0;
+  padding-left: 1em;
+  border-left: 3px solid #d4d4d8;
+  color: #71717a;
+}
+
+.writer-editor .ProseMirror img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1.5em auto;
+  border-radius: 12px;
+}
+
+.writer-editor .ProseMirror a {
+  color: #18181b;
+  text-decoration: underline;
+  text-decoration-color: #a1a1aa;
+  text-underline-offset: 4px;
+}
+
+.writer-editor .ProseMirror hr {
+  margin: 2.5em 0;
+  border: 0;
+  border-top: 1px solid #e4e4e7;
+}
+
+.van-action-sheet__item.is-active {
+  background: #f4f4f5;
+  color: #18181b;
+  font-weight: 600;
+}
+
+.van-action-sheet__cancel {
+  color: #71717a;
+}
+
+.van-dialog {
+  border-radius: 12px !important;
+}
+
+.van-popup--bottom {
+  max-width: 640px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+@media (min-width: 768px) {
+  .van-popup--bottom {
+    bottom: 24px !important;
+    border-radius: 12px !important;
+  }
+}

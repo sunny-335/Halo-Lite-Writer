@@ -1,0 +1,262 @@
+import type {
+  Draft,
+  HaloListResult,
+  HaloPost,
+  HaloSettings,
+  HaloTaxonomy,
+  HaloTheme,
+  ListedPost,
+} from '../types'
+import { normalizeSiteUrl, slugify, sleep } from './utils'
+
+export const API_BASE = '/halo-api'
+const MAX_RETRIES = 3
+
+export class HaloApiError extends Error {
+  status: number
+
+  constructor(message: string, status = 0) {
+    super(message)
+    this.name = 'HaloApiError'
+    this.status = status
+  }
+}
+
+function basicToken(username: string, password: string): string {
+  const bytes = new TextEncoder().encode(`${username}:${password}`)
+  let binary = ''
+  bytes.forEach((byte) => { binary += String.fromCharCode(byte) })
+  return btoa(binary)
+}
+
+export function authHeaders(settings: HaloSettings): Record<string, string> {
+  if (settings.authMode === 'pat') return { Authorization: `Bearer ${settings.token.trim()}` }
+  return { Authorization: `Basic ${basicToken(settings.username.trim(), settings.password)}` }
+}
+
+export function assertConnection(settings: HaloSettings): void {
+  if (!normalizeSiteUrl(settings.siteUrl)) throw new HaloApiError('请先在设置中填写 Halo 站点地址')
+  if (settings.authMode === 'pat' && !settings.token.trim()) {
+    throw new HaloApiError('请先在设置中填写个人访问令牌')
+  }
+  if (settings.authMode === 'basic' && (!settings.username.trim() || !settings.password)) {
+    throw new HaloApiError('请先在设置中填写 Basic Auth 凭据')
+  }
+}
+
+interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
+  body?: unknown
+}
+
+function responseMessage(body: unknown, status: number): string {
+  if (body && typeof body === 'object') {
+    const record = body as Record<string, unknown>
+    const message = record.detail ?? record.message ?? record.title
+    if (typeof message === 'string') return message
+  }
+  return `Halo 请求失败（${status}）`
+}
+
+async function parseResponse(response: Response): Promise<unknown> {
+  const text = await response.text()
+  if (!text) return null
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
+}
+
+export async function haloRequest<T>(
+  path: string,
+  settings: HaloSettings,
+  options: RequestOptions = {},
+): Promise<T> {
+  assertConnection(settings)
+  const method = options.method ?? 'GET'
+  let lastError: Error | null = null
+
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+    try {
+      const response = await fetch(`${API_BASE}${path}`, {
+        method,
+        headers: {
+          Accept: 'application/json',
+          ...authHeaders(settings),
+          ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      })
+      const body = await parseResponse(response)
+      if (response.ok) return body as T
+
+      const error = new HaloApiError(responseMessage(body, response.status), response.status)
+      const retryable = [408, 425, 429].includes(response.status) || response.status >= 500
+      if (!retryable || attempt === MAX_RETRIES) throw error
+      lastError = error
+    } catch (error) {
+      if (error instanceof HaloApiError && error.status > 0 && error.status < 500 && ![408, 425, 429].includes(error.status)) {
+        throw error
+      }
+      lastError = error instanceof Error ? error : new Error('网络连接失败')
+      if (attempt === MAX_RETRIES) break
+    }
+    await sleep(400 * 2 ** attempt)
+  }
+
+  if (lastError instanceof HaloApiError) throw lastError
+  throw new HaloApiError('无法连接 Halo，请检查网络与反向代理配置')
+}
+
+export async function testConnection(settings: HaloSettings): Promise<void> {
+  await haloRequest('/apis/uc.api.halo.run/v1alpha1/users/-', settings)
+}
+
+export async function fetchRemotePosts(settings: HaloSettings): Promise<ListedPost[]> {
+  const query = new URLSearchParams({ page: '0', size: '50' })
+  query.append('sort', 'metadata.creationTimestamp,desc')
+  const result = await haloRequest<HaloListResult<ListedPost>>(
+    `/apis/api.console.halo.run/v1alpha1/posts?${query}`,
+    settings,
+  )
+  return result.items ?? []
+}
+
+export function unwrapListedPost(item: ListedPost): HaloPost {
+  if (item.post) return item.post
+  if (item.metadata && item.spec) return item as HaloPost
+  throw new HaloApiError('Halo 返回了无法识别的文章数据')
+}
+
+export async function fetchPostContent(name: string, settings: HaloSettings): Promise<string> {
+  const result = await haloRequest<{ raw?: string; content?: string }>(
+    `/apis/api.console.halo.run/v1alpha1/posts/${encodeURIComponent(name)}/head-content`,
+    settings,
+  )
+  const html = result.raw ?? result.content ?? ''
+  const siteUrl = normalizeSiteUrl(settings.siteUrl)
+  if (!html || !siteUrl) return html
+  const document = new DOMParser().parseFromString(html, 'text/html')
+  document.querySelectorAll<HTMLElement>('[src], [href]').forEach((element) => {
+    for (const attribute of ['src', 'href']) {
+      const value = element.getAttribute(attribute)
+      if (value?.startsWith('/')) element.setAttribute(attribute, `${siteUrl}${value}`)
+    }
+  })
+  return document.body.innerHTML
+}
+
+async function getPost(name: string, settings: HaloSettings): Promise<HaloPost> {
+  return haloRequest(`/apis/content.halo.run/v1alpha1/posts/${encodeURIComponent(name)}`, settings)
+}
+
+function postPayload(draft: Draft, remote?: HaloPost) {
+  return {
+    post: {
+      metadata: remote?.metadata ?? { name: draft.postName },
+      spec: {
+        ...remote?.spec,
+        title: draft.title.trim(),
+        slug: draft.slug || slugify(draft.title, draft.id),
+        categories: draft.categories,
+        tags: draft.tags,
+        deleted: false,
+        publish: remote?.spec.publish ?? false,
+        allowComment: remote?.spec.allowComment ?? true,
+        visible: remote?.spec.visible ?? 'PUBLIC',
+        excerpt: { autoGenerate: true, raw: '' },
+      },
+    },
+    content: {
+      raw: draft.html,
+      content: draft.html,
+      rawType: 'HTML',
+    },
+  }
+}
+
+function unwrapPostResponse(response: HaloPost | { post: HaloPost }): HaloPost {
+  return 'post' in response ? response.post : response
+}
+
+export async function saveDraftToHalo(
+  draft: Draft,
+  settings: HaloSettings,
+  publish: boolean,
+): Promise<{ permalink?: string; published: boolean }> {
+  if (!draft.title.trim()) throw new HaloApiError('请先填写文章标题')
+  draft.slug = draft.slug || slugify(draft.title, draft.id)
+  let savedPost: HaloPost
+
+  if (draft.lastSyncedAt) {
+    const remote = await getPost(draft.postName, settings)
+    const response = await haloRequest<HaloPost | { post: HaloPost }>(
+      `/apis/api.console.halo.run/v1alpha1/posts/${encodeURIComponent(draft.postName)}`,
+      settings,
+      { method: 'PUT', body: postPayload(draft, remote) },
+    )
+    savedPost = unwrapPostResponse(response)
+  } else {
+    try {
+      const response = await haloRequest<HaloPost | { post: HaloPost }>(
+        '/apis/api.console.halo.run/v1alpha1/posts',
+        settings,
+        { method: 'POST', body: postPayload(draft) },
+      )
+      savedPost = unwrapPostResponse(response)
+    } catch (error) {
+      if (!(error instanceof HaloApiError) || error.status !== 409) throw error
+      const remote = await getPost(draft.postName, settings)
+      const response = await haloRequest<HaloPost | { post: HaloPost }>(
+        `/apis/api.console.halo.run/v1alpha1/posts/${encodeURIComponent(draft.postName)}`,
+        settings,
+        { method: 'PUT', body: postPayload(draft, remote) },
+      )
+      savedPost = unwrapPostResponse(response)
+    }
+  }
+
+  if (publish) {
+    const response = await haloRequest<HaloPost | { post: HaloPost } | null>(
+      `/apis/api.console.halo.run/v1alpha1/posts/${encodeURIComponent(draft.postName)}/publish`,
+      settings,
+      { method: 'PUT' },
+    )
+    if (response) savedPost = unwrapPostResponse(response)
+  }
+
+  return {
+    permalink: savedPost.status?.permalink,
+    published: publish || Boolean(savedPost.spec?.publish),
+  }
+}
+
+export async function fetchTaxonomies(settings: HaloSettings): Promise<{
+  categories: HaloTaxonomy[]
+  tags: HaloTaxonomy[]
+}> {
+  const [categories, tags] = await Promise.all([
+    haloRequest<HaloListResult<HaloTaxonomy>>('/apis/content.halo.run/v1alpha1/categories?size=100', settings),
+    haloRequest<HaloListResult<HaloTaxonomy>>('/apis/content.halo.run/v1alpha1/tags?size=100', settings),
+  ])
+  return { categories: categories.items ?? [], tags: tags.items ?? [] }
+}
+
+export async function fetchActiveTheme(settings: HaloSettings): Promise<HaloTheme> {
+  return haloRequest('/apis/api.console.halo.run/v1alpha1/themes/-/activation', settings)
+}
+
+export async function fetchThemeCss(themeName: string, settings: HaloSettings): Promise<string> {
+  assertConnection(settings)
+  const paths = [
+    `/themes/${encodeURIComponent(themeName)}/assets/main.css`,
+    `/themes/${encodeURIComponent(themeName)}/assets/dist/main.css`,
+  ]
+  for (const path of paths) {
+    const response = await fetch(`${API_BASE}${path}`, { headers: authHeaders(settings) })
+    if (response.ok) return response.text()
+    if (response.status !== 404) throw new HaloApiError(`主题样式加载失败（${response.status}）`, response.status)
+  }
+  throw new HaloApiError('当前主题未提供 main.css，已使用基础预览样式')
+}
