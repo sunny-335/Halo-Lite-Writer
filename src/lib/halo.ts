@@ -1,5 +1,6 @@
 import type {
   Draft,
+  HaloConfigMap,
   HaloListResult,
   HaloPost,
   HaloSettings,
@@ -30,19 +31,21 @@ function basicToken(username: string, password: string): string {
   return btoa(binary)
 }
 
+export function patAuthorization(token: string): string {
+  return `Bearer ${token.trim()}`
+}
+
+export function basicAuthorization(username: string, password: string): string {
+  return `Basic ${basicToken(username.trim(), password)}`
+}
+
 export function authHeaders(settings: HaloSettings): Record<string, string> {
-  if (settings.authMode === 'pat') return { Authorization: `Bearer ${settings.token.trim()}` }
-  return { Authorization: `Basic ${basicToken(settings.username.trim(), settings.password)}` }
+  return { Authorization: patAuthorization(settings.token) }
 }
 
 export function assertConnection(settings: HaloSettings): void {
   if (!normalizeSiteUrl(settings.siteUrl)) throw new HaloApiError('请先在设置中填写 Halo 站点地址')
-  if (settings.authMode === 'pat' && !settings.token.trim()) {
-    throw new HaloApiError('请先在设置中填写个人访问令牌')
-  }
-  if (settings.authMode === 'basic' && (!settings.username.trim() || !settings.password)) {
-    throw new HaloApiError('请先在设置中填写 Basic Auth 凭据')
-  }
+  if (!settings.token.trim()) throw new HaloApiError('请先登录并配置个人访问令牌')
 }
 
 interface RequestOptions {
@@ -69,12 +72,11 @@ async function parseResponse(response: Response): Promise<unknown> {
   }
 }
 
-export async function haloRequest<T>(
+async function request<T>(
   path: string,
-  settings: HaloSettings,
+  authorization: string,
   options: RequestOptions = {},
 ): Promise<T> {
-  assertConnection(settings)
   const method = options.method ?? 'GET'
   let lastError: Error | null = null
 
@@ -84,13 +86,18 @@ export async function haloRequest<T>(
         method,
         headers: {
           Accept: 'application/json',
-          ...authHeaders(settings),
+          Authorization: authorization,
           ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       })
       const body = await parseResponse(response)
-      if (response.ok) return body as T
+      if (response.ok) {
+        if (typeof body === 'string' && /^\s*</.test(body)) {
+          throw new HaloApiError('Halo 接口返回了 HTML 页面，请检查 /halo-api 反向代理配置', response.status)
+        }
+        return body as T
+      }
 
       const error = new HaloApiError(responseMessage(body, response.status), response.status)
       const retryable = [408, 425, 429].includes(response.status) || response.status >= 500
@@ -110,19 +117,159 @@ export async function haloRequest<T>(
   throw new HaloApiError('无法连接 Halo，请检查网络与反向代理配置')
 }
 
+export async function haloRequest<T>(
+  path: string,
+  settings: HaloSettings,
+  options: RequestOptions = {},
+): Promise<T> {
+  assertConnection(settings)
+  return request<T>(path, patAuthorization(settings.token), options)
+}
+
+export async function haloBasicRequest<T>(
+  path: string,
+  username: string,
+  password: string,
+  options: RequestOptions = {},
+): Promise<T> {
+  if (!username.trim() || !password) throw new HaloApiError('请输入 Halo 用户名和密码')
+  return request<T>(path, basicAuthorization(username, password), options)
+}
+
+export async function verifyBasicCredentials(username: string, password: string): Promise<void> {
+  await haloBasicRequest('/apis/uc.api.halo.run/v1alpha1/users/-', username, password)
+}
+
+export async function verifyPatToken(token: string): Promise<void> {
+  if (!token.trim()) throw new HaloApiError('请输入个人访问令牌')
+  await request('/apis/uc.api.halo.run/v1alpha1/users/-', patAuthorization(token))
+}
+
 export async function testConnection(settings: HaloSettings): Promise<void> {
   await haloRequest('/apis/uc.api.halo.run/v1alpha1/users/-', settings)
 }
 
 export async function fetchRemotePosts(settings: HaloSettings): Promise<ListedPost[]> {
-  const query = new URLSearchParams({ page: '0', size: '50' })
+  const query = new URLSearchParams({ page: '0', size: '100' })
   query.append('sort', 'metadata.creationTimestamp,desc')
   const result = await haloRequest<HaloListResult<ListedPost>>(
     `/apis/api.console.halo.run/v1alpha1/posts?${query}`,
     settings,
   )
-  return result.items ?? []
+  return (result.items ?? []).filter((item) => {
+    try {
+      return !unwrapListedPost(item).spec.deleted
+    } catch {
+      return false
+    }
+  })
 }
+
+export async function publishRemotePost(name: string, settings: HaloSettings): Promise<void> {
+  await haloRequest(
+    `/apis/api.console.halo.run/v1alpha1/posts/${encodeURIComponent(name)}/publish`,
+    settings,
+    { method: 'PUT' },
+  )
+}
+
+export async function unpublishRemotePost(name: string, settings: HaloSettings): Promise<void> {
+  await haloRequest(
+    `/apis/api.console.halo.run/v1alpha1/posts/${encodeURIComponent(name)}/unpublish`,
+    settings,
+    { method: 'PUT' },
+  )
+}
+
+export async function deleteRemotePost(name: string, settings: HaloSettings): Promise<void> {
+  try {
+    await haloRequest(
+      `/apis/api.console.halo.run/v1alpha1/posts/${encodeURIComponent(name)}`,
+      settings,
+      { method: 'DELETE' },
+    )
+  } catch (error) {
+    if (!(error instanceof HaloApiError) || ![404, 405].includes(error.status)) throw error
+    const post = await getPost(name, settings)
+    await haloRequest(
+      `/apis/content.halo.run/v1alpha1/posts/${encodeURIComponent(name)}`,
+      settings,
+      { method: 'PUT', body: { ...post, spec: { ...post.spec, deleted: true } } },
+    )
+  }
+}
+
+const CONFIG_MAP_PREFIX = 'halo-lite-writer-pat-'
+
+export async function fetchStoredPat(
+  fingerprint: string,
+  username: string,
+  password: string,
+): Promise<{ salt: string; iv: string; data: string } | null> {
+  const name = `${CONFIG_MAP_PREFIX}${fingerprint}`
+  try {
+    const configMap = await haloBasicRequest<HaloConfigMap>(
+      `/apis/core.halo.run/v1alpha1/configmaps/${encodeURIComponent(name)}`,
+      username,
+      password,
+    )
+    const data = configMap.data ?? {}
+    if (!data.pat || !data.salt || !data.iv) return null
+    return { salt: data.salt, iv: data.iv, data: data.pat }
+  } catch (error) {
+    if (error instanceof HaloApiError && [403, 404].includes(error.status)) return null
+    throw error
+  }
+}
+
+export async function saveStoredPat(
+  fingerprint: string,
+  username: string,
+  password: string,
+  payload: { salt: string; iv: string; data: string },
+): Promise<void> {
+  const name = `${CONFIG_MAP_PREFIX}${fingerprint}`
+  const path = `/apis/core.halo.run/v1alpha1/configmaps/${encodeURIComponent(name)}`
+  const data = {
+    pat: payload.data,
+    salt: payload.salt,
+    iv: payload.iv,
+    username,
+    updatedAt: new Date().toISOString(),
+  }
+  let existing: HaloConfigMap | null = null
+  try {
+    existing = await haloBasicRequest<HaloConfigMap>(path, username, password)
+  } catch (error) {
+    if (!(error instanceof HaloApiError) || error.status !== 404) throw error
+  }
+  if (existing) {
+    await haloBasicRequest(path, username, password, {
+      method: 'PUT',
+      body: { ...existing, data: { ...existing.data, ...data } },
+    })
+    return
+  }
+  try {
+    await haloBasicRequest('/apis/core.halo.run/v1alpha1/configmaps', username, password, {
+      method: 'POST',
+      body: {
+        apiVersion: 'core.halo.run/v1alpha1',
+        kind: 'ConfigMap',
+        metadata: { name },
+        data,
+      },
+    })
+  } catch (error) {
+    if (!(error instanceof HaloApiError) || error.status !== 409) throw error
+    const current = await haloBasicRequest<HaloConfigMap>(path, username, password)
+    await haloBasicRequest(path, username, password, {
+      method: 'PUT',
+      body: { ...current, data: { ...current.data, ...data } },
+    })
+  }
+}
+
 
 export function unwrapListedPost(item: ListedPost): HaloPost {
   if (item.post) return item.post
@@ -265,17 +412,32 @@ export async function createTaxonomy(
   kind: TaxonomyKind,
   displayName: string,
   settings: HaloSettings,
+  details: { slug?: string; description?: string; color?: string; parent?: string } = {},
 ): Promise<HaloTaxonomy> {
   const name = displayName.trim()
   if (!name) throw new HaloApiError(`请输入${kind === 'category' ? '分类' : '标签'}名称`)
-  const slug = slugify(name, `${kind}-${Date.now()}`)
+  const slug = details.slug?.trim() || slugify(name, `${kind}-${Date.now()}`)
   const body = {
     apiVersion: 'content.halo.run/v1alpha1',
     kind: kind === 'category' ? 'Category' : 'Tag',
     metadata: { name: slug, generateName: `${kind}-` },
     spec: kind === 'category'
-      ? { displayName: name, slug, description: '', cover: '', template: '', priority: 0 }
-      : { displayName: name, slug, color: '#ffffff', cover: '' },
+      ? {
+          displayName: name,
+          slug,
+          description: details.description ?? '',
+          cover: '',
+          template: '',
+          priority: 0,
+          ...(details.parent ? { parent: details.parent } : {}),
+        }
+      : {
+          displayName: name,
+          slug,
+          description: details.description ?? '',
+          color: details.color || '#ffffff',
+          cover: '',
+        },
   }
   const paths = taxonomyPaths(kind)
   try {
@@ -305,6 +467,44 @@ export async function deleteTaxonomy(
     if (!(error instanceof HaloApiError) || ![404, 405].includes(error.status)) throw error
     await haloRequest(`${paths.content}/${encodeURIComponent(name)}`, settings, { method: 'DELETE' })
   }
+}
+
+export interface TaxonomyPatch {
+  displayName: string
+  slug: string
+  description?: string
+  color?: string
+  parent?: string | null
+}
+
+export async function updateTaxonomy(
+  kind: TaxonomyKind,
+  name: string,
+  patch: TaxonomyPatch,
+  settings: HaloSettings,
+): Promise<HaloTaxonomy> {
+  if (!patch.displayName.trim()) throw new HaloApiError(`请输入${kind === 'category' ? '分类' : '标签'}名称`)
+  if (!patch.slug.trim()) throw new HaloApiError(`请输入${kind === 'category' ? '分类' : '标签'}别名`)
+  const paths = taxonomyPaths(kind)
+  const url = `${paths.content}/${encodeURIComponent(name)}`
+  const current = await haloRequest<HaloTaxonomy>(url, settings)
+  const spec: Record<string, unknown> = {
+    ...current.spec,
+    displayName: patch.displayName.trim(),
+    slug: patch.slug.trim(),
+  }
+  if (kind === 'category') {
+    spec.description = patch.description ?? ''
+    spec.parent = patch.parent || undefined
+    delete spec.children
+  } else {
+    spec.description = patch.description ?? ''
+    spec.color = patch.color || '#ffffff'
+  }
+  return haloRequest<HaloTaxonomy>(url, settings, {
+    method: 'PUT',
+    body: { ...current, spec },
+  })
 }
 
 export async function fetchStoragePolicies(settings: HaloSettings): Promise<HaloStoragePolicy[]> {

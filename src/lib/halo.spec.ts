@@ -5,10 +5,7 @@ import { DEFAULT_SHORTCUTS } from './shortcuts'
 
 const settings: HaloSettings = {
   siteUrl: 'https://blog.example.com',
-  authMode: 'pat',
   token: 'pat_test',
-  username: '',
-  password: '',
   storagePolicy: '',
   shortcuts: { ...DEFAULT_SHORTCUTS },
 }

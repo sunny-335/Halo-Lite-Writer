@@ -12,9 +12,10 @@
       <button type="button" class="toolbar-button" aria-label="重做" title="重做" :disabled="!state.canRedo" @mousedown.prevent @click="emit('command', 'redo')"><Redo2 :size="19" /></button>
       <span class="toolbar-divider" />
 
-      <button type="button" class="toolbar-button toolbar-wide" :class="{ 'toolbar-active': state.heading > 0 }" aria-label="选择标题级别" title="标题" @mousedown.prevent @click="showHeadings = true">
+      <button type="button" class="toolbar-button toolbar-menu" :class="{ 'toolbar-active': state.heading > 0 }" aria-label="选择标题级别" title="标题" @mousedown.prevent @click="showHeadings = true">
         <Heading :size="19" stroke-width="1.9" />
-        <span class="text-[9px] font-semibold">{{ state.heading ? `H${state.heading}` : '正文' }}</span>
+        <span class="text-[10px] font-semibold">{{ state.heading ? `H${state.heading}` : '正文' }}</span>
+        <ChevronDown :size="11" class="text-zinc-400" />
       </button>
       <span class="toolbar-divider" />
 
@@ -29,15 +30,15 @@
         <Palette :size="19" />
         <span class="mt-0.5 h-1 w-4 rounded-full" :style="{ backgroundColor: state.color || '#18181b' }" />
       </button>
-      <button type="button" class="toolbar-button toolbar-wide" aria-label="字体大小" title="字体大小" @mousedown.prevent @click="showFontSizes = true">
+      <button type="button" class="toolbar-button toolbar-menu" aria-label="字体大小" title="字体大小" @mousedown.prevent @click="showFontSizes = true">
         <Type :size="18" />
-        <span class="text-[9px] font-semibold">{{ state.fontSize || '字号' }}</span>
+        <ChevronDown :size="11" class="text-zinc-400" />
       </button>
       <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.superscript }" aria-label="上标" :aria-pressed="state.superscript" title="上标" @mousedown.prevent @click="emit('command', 'superscript')"><Superscript :size="19" /></button>
       <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.subscript }" aria-label="下标" :aria-pressed="state.subscript" title="下标" @mousedown.prevent @click="emit('command', 'subscript')"><Subscript :size="19" /></button>
-      <button type="button" class="toolbar-button toolbar-wide" aria-label="行高" title="行高" @mousedown.prevent @click="showLineHeights = true">
+      <button type="button" class="toolbar-button toolbar-menu" aria-label="行高" title="行高" @mousedown.prevent @click="showLineHeights = true">
         <Rows3 :size="18" />
-        <span class="text-[9px] font-semibold">{{ state.lineHeight || '行高' }}</span>
+        <ChevronDown :size="11" class="text-zinc-400" />
       </button>
       <span class="toolbar-divider" />
 
@@ -46,20 +47,20 @@
       <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.link }" aria-label="链接" :aria-pressed="state.link" title="链接" @mousedown.prevent @click="emit('command', 'link')"><Link2 :size="19" /></button>
       <span class="toolbar-divider" />
 
-      <button type="button" class="toolbar-button toolbar-wide" :class="{ 'toolbar-active': state.bulletList || state.orderedList || state.taskList }" aria-label="列表" title="列表" @mousedown.prevent @click="showLists = true">
+      <button type="button" class="toolbar-button toolbar-menu" :class="{ 'toolbar-active': state.bulletList || state.orderedList || state.taskList }" aria-label="列表" title="列表" @mousedown.prevent @click="showLists = true">
         <List :size="19" />
         <ChevronDown :size="11" class="text-zinc-400" />
       </button>
       <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.quote }" aria-label="引用块" :aria-pressed="state.quote" title="引用块" @mousedown.prevent @click="emit('command', 'quote')"><TextQuote :size="19" /></button>
       <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.codeBlock }" aria-label="代码块" :aria-pressed="state.codeBlock" title="代码块" @mousedown.prevent @click="emit('command', 'codeBlock')"><SquareCode :size="19" /></button>
-      <button type="button" class="toolbar-button toolbar-wide" :class="{ 'toolbar-active': state.alignLeft || state.alignCenter || state.alignRight || state.alignJustify }" aria-label="对齐方式" title="对齐方式" @mousedown.prevent @click="showAlignments = true">
+      <button type="button" class="toolbar-button toolbar-menu" :class="{ 'toolbar-active': state.alignLeft || state.alignCenter || state.alignRight || state.alignJustify }" aria-label="对齐方式" title="对齐方式" @mousedown.prevent @click="showAlignments = true">
         <component :is="alignmentIcon" :size="19" />
         <ChevronDown :size="11" class="text-zinc-400" />
       </button>
       <span class="toolbar-divider" />
 
       <button type="button" class="toolbar-button" aria-label="插入图片" title="插入图片块" :disabled="uploading" @mousedown.prevent @click="emit('command', 'image')"><ImagePlus :size="19" /></button>
-      <button type="button" class="toolbar-button toolbar-wide" aria-label="插入媒体" title="音频、视频、图片集与嵌入网页" :disabled="uploading" @mousedown.prevent @click="showMedia = true">
+      <button type="button" class="toolbar-button toolbar-menu" aria-label="插入媒体" title="音频、视频、图片集与嵌入网页" :disabled="uploading" @mousedown.prevent @click="showMedia = true">
         <Clapperboard :size="19" />
         <ChevronDown :size="11" class="text-zinc-400" />
       </button>
@@ -169,20 +170,12 @@ const alignmentActions = computed<WriterAction[]>(() => [
 ])
 
 const fontSizeActions = computed<WriterAction[]>(() => [
-  ...fontSizes.map((size) => ({
-    name: size,
-    value: size,
-    className: props.state.fontSize === size ? 'is-active' : '',
-  })),
+  ...fontSizes.map((size) => ({ name: size, value: size, className: props.state.fontSize === size ? 'is-active' : '' })),
   { name: '默认字号', value: '' },
 ])
 
 const lineHeightActions = computed<WriterAction[]>(() => [
-  ...lineHeights.map((value) => ({
-    name: `行高 ${value}`,
-    value,
-    className: props.state.lineHeight === value ? 'is-active' : '',
-  })),
+  ...lineHeights.map((value) => ({ name: `行高 ${value}`, value, className: props.state.lineHeight === value ? 'is-active' : '' })),
   { name: '默认行高', value: '' },
 ])
 
@@ -248,8 +241,8 @@ function chooseColor(color: string): void {
   @apply flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-30;
 }
 
-.toolbar-wide {
-  @apply w-auto min-w-11 gap-0.5 px-2;
+.toolbar-menu {
+  @apply w-auto min-w-11 flex-row gap-1 px-2;
 }
 
 .toolbar-active {

@@ -1,9 +1,16 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { useAuthStore } from '../stores/auth'
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/', redirect: '/editor' },
+    {
+      path: '/login',
+      name: 'login',
+      component: () => import('../views/LoginView.vue'),
+      meta: { title: '登录', public: true },
+    },
     {
       path: '/editor',
       name: 'editor',
@@ -36,6 +43,17 @@ const router = createRouter({
     },
     { path: '/:pathMatch(.*)*', redirect: '/editor' },
   ],
+})
+
+router.beforeEach((to) => {
+  const auth = useAuthStore()
+  if (to.meta.public) {
+    return auth.loggedIn ? { name: 'editor' } : true
+  }
+  if (!auth.loggedIn) {
+    return { name: 'login', query: { redirect: to.fullPath } }
+  }
+  return true
 })
 
 router.afterEach((route) => {

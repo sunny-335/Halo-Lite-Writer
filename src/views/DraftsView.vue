@@ -89,11 +89,15 @@
                 </span>
                 <span class="text-[11px] text-zinc-400">{{ formatDate(postOf(item).metadata.creationTimestamp) }}</span>
               </div>
-              <h2 class="mt-4 text-base font-semibold tracking-tight">{{ postOf(item).spec.title }}</h2>
+              <h2 class="mt-4 truncate text-base font-semibold tracking-tight">{{ postOf(item).spec.title || '无标题文章' }}</h2>
               <p class="mt-2 truncate text-xs text-zinc-400">/{{ postOf(item).spec.slug }}</p>
-              <button type="button" class="mt-5 flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-zinc-200 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50" @click="editRemote(item)">
-                <SquarePen :size="16" /> 在 Lite Writer 中编辑
-              </button>
+              <div class="mt-5 flex items-center gap-2">
+                <button type="button" class="flex h-10 flex-1 items-center justify-center gap-2 rounded-xl border border-zinc-200 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50" @click="editRemote(item)">
+                  <SquarePen :size="16" /> 在 Lite Writer 中编辑
+                </button>
+                <a v-if="postOf(item).spec.publish && postOf(item).status?.permalink" :href="permaLinkOf(item)" target="_blank" rel="noopener" class="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 text-zinc-500 transition hover:bg-zinc-50" title="打开文章"><ExternalLink :size="16" /></a>
+                <button type="button" class="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 text-zinc-500 transition hover:bg-zinc-50" aria-label="更多文章操作" @click="remoteMore(item)"><MoreHorizontal :size="18" /></button>
+              </div>
             </article>
           </div>
         </template>
@@ -123,6 +127,14 @@
     </div>
 
     <van-action-sheet
+      v-model:show="showRemoteActions"
+      :actions="remoteActions"
+      cancel-text="取消"
+      close-on-click-action
+      :title="selectedRemote ? postOf(selectedRemote).spec.title || '无标题文章' : '文章操作'"
+      @select="onRemoteAction"
+    />
+    <van-action-sheet
       v-model:show="showActions"
       :actions="draftActions"
       cancel-text="取消"
@@ -144,19 +156,28 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import type { ActionSheetAction } from 'vant'
 import { showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast, showToast } from 'vant'
-import { ArrowRight, CloudOff, CloudUpload, MoreHorizontal, Plus, RefreshCw, RotateCcw, SquarePen, Trash2 } from 'lucide-vue-next'
+import { ArrowRight, CloudOff, CloudUpload, ExternalLink, MoreHorizontal, Plus, RefreshCw, RotateCcw, SquarePen, Trash2 } from 'lucide-vue-next'
 
 type DraftAction = ActionSheetAction & { value: 'settings' | 'history' | 'delete' }
+type RemoteAction = ActionSheetAction & { value: 'edit' | 'publish' | 'unpublish' | 'delete' }
 import DraftHistory from '../components/DraftHistory.vue'
 import PostSettingsDialog from '../components/PostSettingsDialog.vue'
 import SyncStatus from '../components/SyncStatus.vue'
 import type { Draft, HaloTaxonomy, ListedPost, PostSettingsValue } from '../types'
-import { excerpt, formatDate } from '../lib/utils'
-import { fetchPostContent, fetchRemotePosts, fetchTaxonomies, unwrapListedPost } from '../lib/halo'
+import { excerpt, formatDate, normalizeSiteUrl } from '../lib/utils'
+import {
+  deleteRemotePost,
+  fetchPostContent,
+  fetchRemotePosts,
+  fetchTaxonomies,
+  publishRemotePost,
+  unpublishRemotePost,
+  unwrapListedPost,
+} from '../lib/halo'
 import { useDraftStore } from '../stores/drafts'
 import { useSettingsStore } from '../stores/settings'
 
@@ -167,9 +188,11 @@ const tab = ref<'local' | 'remote' | 'trash'>('local')
 const remotePosts = ref<ListedPost[]>([])
 const remoteLoading = ref(false)
 const showActions = ref(false)
+const showRemoteActions = ref(false)
 const showHistory = ref(false)
 const showPostSettings = ref(false)
 const selectedDraft = ref<Draft | null>(null)
+const selectedRemote = ref<ListedPost | null>(null)
 const categories = ref<HaloTaxonomy[]>([])
 const tags = ref<HaloTaxonomy[]>([])
 const taxonomyLoading = ref(false)
@@ -178,9 +201,26 @@ const draftActions: DraftAction[] = [
   { name: '查看版本记录', value: 'history' },
   { name: '删除本地草稿', value: 'delete', color: '#dc2626' },
 ]
+const remoteActions = computed<RemoteAction[]>(() => {
+  if (!selectedRemote.value) return []
+  const published = Boolean(postOf(selectedRemote.value).spec.publish)
+  return [
+    { name: '在 Lite Writer 中编辑', value: 'edit' },
+    published
+      ? { name: '取消发布', value: 'unpublish' }
+      : { name: '发布文章', value: 'publish' },
+    { name: '删除文章', value: 'delete', color: '#dc2626' },
+  ]
+})
 
 function postOf(item: ListedPost) {
   return unwrapListedPost(item)
+}
+
+function permaLinkOf(item: ListedPost): string {
+  const permalink = postOf(item).status?.permalink ?? ''
+  if (!permalink) return ''
+  return permalink.startsWith('/') ? `${normalizeSiteUrl(settings.config.siteUrl)}${permalink}` : permalink
 }
 
 async function newDraft(): Promise<void> {
@@ -304,6 +344,52 @@ async function loadRemotePosts(): Promise<void> {
     showFailToast(error instanceof Error ? error.message : '文章列表加载失败')
   } finally {
     remoteLoading.value = false
+  }
+}
+
+function remoteMore(item: ListedPost): void {
+  selectedRemote.value = item
+  showRemoteActions.value = true
+}
+
+async function onRemoteAction(action: ActionSheetAction): Promise<void> {
+  const item = selectedRemote.value
+  if (!item) return
+  const value = (action as RemoteAction).value
+  if (value === 'edit') {
+    await editRemote(item)
+    return
+  }
+  if (!settings.isConfigured) {
+    showFailToast('请先配置个人访问令牌')
+    return
+  }
+  const post = postOf(item)
+  const name = post.metadata.name
+  try {
+    if (value === 'publish') {
+      await publishRemotePost(name, settings.config)
+      showSuccessToast('文章已发布')
+    } else if (value === 'unpublish') {
+      await unpublishRemotePost(name, settings.config)
+      showSuccessToast('已取消发布')
+    } else {
+      await showConfirmDialog({
+        title: '删除 Halo 文章？',
+        message: `《${post.spec.title || '无标题文章'}》会移到 Halo 回收站，可前往 Halo 控制台恢复。`,
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+        confirmButtonColor: '#dc2626',
+      })
+      await deleteRemotePost(name, settings.config)
+      remotePosts.value = remotePosts.value.filter((current) => postOf(current).metadata.name !== name)
+      selectedRemote.value = null
+      showSuccessToast('文章已移到 Halo 回收站')
+      return
+    }
+    await loadRemotePosts()
+  } catch (error) {
+    if (error instanceof Error && error.message) showFailToast(error.message)
   }
 }
 

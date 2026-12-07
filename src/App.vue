@@ -1,5 +1,6 @@
 <template>
-  <div class="flex h-dvh w-full overflow-hidden bg-white md:bg-[#f7f7f8]">
+  <RouterView v-if="isLoginPage" />
+  <div v-else class="flex h-dvh w-full overflow-hidden bg-white md:bg-[#f7f7f8]">
     <aside class="hidden w-[236px] shrink-0 flex-col border-r border-zinc-200/80 bg-[#fafafa] px-4 py-6 md:flex">
       <RouterLink to="/editor" class="mb-8 flex items-center gap-3 px-2">
         <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
@@ -35,12 +36,17 @@
 
       <div class="mt-auto rounded-xl border border-zinc-200/80 bg-white p-3 shadow-sm">
         <div class="flex items-center gap-2 text-xs font-medium text-zinc-600">
-          <span class="h-2 w-2 rounded-full" :class="settings.isConfigured ? 'bg-emerald-500' : 'bg-zinc-300'" />
-          {{ settings.isConfigured ? 'Halo 已配置' : 'Halo 未配置' }}
+          <span class="h-2 w-2 rounded-full" :class="settings.isConfigured ? 'bg-emerald-500' : 'bg-amber-500'" />
+          {{ settings.isConfigured ? 'Halo 已连接' : '待配置令牌' }}
         </div>
         <p class="mt-1.5 truncate text-[11px] text-zinc-400">
-          {{ settings.config.siteUrl || '前往设置完成站点连接' }}
+          {{ settings.config.siteUrl || '尚未登录站点' }}
         </p>
+        <p v-if="auth.maskedToken" class="mt-1 truncate font-mono text-[10px] text-zinc-300">{{ auth.maskedToken }}</p>
+        <div class="mt-3 flex gap-1.5">
+          <button type="button" class="session-button flex-1" @click="patVisible = true">令牌</button>
+          <button type="button" class="session-button flex-1" @click="logout">退出</button>
+        </div>
       </div>
     </aside>
 
@@ -68,13 +74,17 @@
       </RouterLink>
     </nav>
   </div>
+
+  <PatDialog v-model:show="patVisible" />
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog } from 'vant'
 import { Files, FolderTree, Images, PenLine, Plus, Settings, SquarePen } from 'lucide-vue-next'
+import PatDialog from './components/PatDialog.vue'
+import { useAuthStore } from './stores/auth'
 import { useDraftStore } from './stores/drafts'
 import { useSettingsStore } from './stores/settings'
 import { hasDraftContent } from './lib/utils'
@@ -87,10 +97,14 @@ const navigation = [
   { name: 'settings', label: '设置', icon: Settings },
 ] as const
 
+const route = useRoute()
 const router = useRouter()
 const draftsStore = useDraftStore()
 const settings = useSettingsStore()
+const auth = useAuthStore()
+const patVisible = ref(false)
 const currentQuery = computed(() => draftsStore.currentDraft ? { id: draftsStore.currentDraft.id } : {})
+const isLoginPage = computed(() => route.name === 'login')
 
 async function newDraft() {
   await draftsStore.persistCurrent()
@@ -102,30 +116,57 @@ async function retryPendingSync() {
   await draftsStore.retryFailed()
 }
 
-onMounted(async () => {
-  await draftsStore.initialize()
-  window.addEventListener('online', retryPendingSync)
-
-  const recoverable = draftsStore.drafts.find(
-    (draft) => ['local', 'error'].includes(draft.syncStatus) && hasDraftContent(draft.title, draft.html),
-  )
-  if (!recoverable || sessionStorage.getItem('halo-writer-recovery-prompted')) return
-
-  sessionStorage.setItem('halo-writer-recovery-prompted', 'true')
+async function logout(): Promise<void> {
   try {
     await showConfirmDialog({
-      title: '恢复未同步草稿？',
-      message: `检测到《${recoverable.title || '无标题文章'}》有尚未同步的本地修改。`,
-      confirmButtonText: '恢复写作',
-      cancelButtonText: '暂不恢复',
+      title: '退出登录？',
+      message: '本机会立即清除内存中的令牌，加密令牌仍保留在 Halo 服务器，下次登录同一账号可自动获取。',
+      confirmButtonText: '退出登录',
+      cancelButtonText: '取消',
       confirmButtonColor: '#18181b',
     })
-    await draftsStore.openDraft(recoverable.id)
-    await router.push({ name: 'editor', query: { id: recoverable.id } })
   } catch {
-    // 草稿仍保留在草稿箱，用户可随时恢复。
+    return
   }
-})
+  auth.logout()
+  await router.replace({ name: 'login' })
+}
+
+watch(
+  () => auth.needsToken,
+  (needs) => { patVisible.value = needs },
+  { immediate: true },
+)
+
+watch(
+  () => auth.loggedIn,
+  async (loggedIn) => {
+    if (!loggedIn) return
+    await draftsStore.initialize()
+    window.addEventListener('online', retryPendingSync)
+
+    const recoverable = draftsStore.drafts.find(
+      (draft) => ['local', 'error'].includes(draft.syncStatus) && hasDraftContent(draft.title, draft.html),
+    )
+    if (!recoverable || sessionStorage.getItem('halo-writer-recovery-prompted')) return
+
+    sessionStorage.setItem('halo-writer-recovery-prompted', 'true')
+    try {
+      await showConfirmDialog({
+        title: '恢复未同步草稿？',
+        message: `检测到《${recoverable.title || '无标题文章'}》有尚未同步的本地修改。`,
+        confirmButtonText: '恢复写作',
+        cancelButtonText: '暂不恢复',
+        confirmButtonColor: '#18181b',
+      })
+      await draftsStore.openDraft(recoverable.id)
+      await router.push({ name: 'editor', query: { id: recoverable.id } })
+    } catch {
+      // 草稿仍保留在草稿箱，用户可随时恢复。
+    }
+  },
+  { immediate: true },
+)
 
 onBeforeUnmount(() => {
   window.removeEventListener('online', retryPendingSync)
@@ -141,4 +182,8 @@ onBeforeUnmount(() => {
 .page-leave-to {
   opacity: 0;
 }
+.session-button {
+  @apply flex h-8 items-center justify-center rounded-lg border border-zinc-200 text-[11px] font-medium text-zinc-500 transition hover:bg-zinc-50 hover:text-zinc-800;
+}
 </style>
+

@@ -28,7 +28,7 @@
           <div class="h-1 w-32 overflow-hidden rounded-full bg-zinc-200"><div class="h-full bg-zinc-800 transition-[width]" :style="{ width: `${progress}%` }" /></div>
         </div>
       </div>
-      <div v-else class="px-5 py-8 text-center" contenteditable="false">
+      <div v-else class="rounded-xl border border-dashed border-zinc-300 bg-zinc-50 px-5 py-8 text-center" contenteditable="false">
         <template v-if="uploading">
           <van-loading size="22" class="mx-auto" />
           <p class="mt-3 text-xs text-zinc-500">正在上传 {{ progress }}%</p>
@@ -37,8 +37,11 @@
         <template v-else>
           <component :is="isAudio ? Music : Video" class="mx-auto text-zinc-400" :size="28" stroke-width="1.5" />
           <p class="mt-3 text-sm font-medium text-zinc-600">{{ isAudio ? '音频块' : '视频块' }}</p>
-          <p class="mt-1 text-xs text-zinc-400">上传后自动插入播放器</p>
-          <button type="button" class="media-action media-action-primary mt-4" @click="upload"><Upload :size="15" /> 上传{{ isAudio ? '音频' : '视频' }}</button>
+          <p class="mt-1 text-xs text-zinc-400">上传后自动插入播放器，或从 Halo 附件库选择</p>
+          <div class="mt-4 flex flex-wrap justify-center gap-2">
+            <button type="button" class="media-action media-action-primary" @click="upload"><Upload :size="15" /> 上传{{ isAudio ? '音频' : '视频' }}</button>
+            <button type="button" class="media-action" @click="openLibrary"><Images :size="15" /> 从附件库选择</button>
+          </div>
         </template>
       </div>
       <div v-if="node.attrs.src" class="flex flex-wrap items-center gap-2 border-t border-zinc-200 p-2" contenteditable="false">
@@ -50,6 +53,7 @@
           @change="updateTitle"
         />
         <button type="button" class="media-action" :disabled="uploading" @click="upload">替换</button>
+        <button type="button" class="media-action" @click="openLibrary">附件库</button>
         <button type="button" class="media-action text-red-500" @click="deleteNode">删除</button>
       </div>
     </div>
@@ -60,7 +64,7 @@
 import { computed, ref } from 'vue'
 import { NodeViewWrapper, nodeViewProps } from '@tiptap/vue-3'
 import { showFailToast } from 'vant'
-import { Music, Upload, Video } from 'lucide-vue-next'
+import { Music, Images, Upload, Video } from 'lucide-vue-next'
 import { pickFiles } from '../lib/picker'
 import { uploadAttachment } from '../lib/uploader'
 import { useSettingsStore } from '../stores/settings'
@@ -79,8 +83,14 @@ function updateTitle(event: Event): void {
   props.updateAttributes({ title: (event.target as HTMLInputElement).value })
 }
 
-function applyEmbed(): void {
-  const value = draftUrl.value.trim()
+function openLibrary(): void {
+  const position = props.getPos()
+  if (typeof position !== 'number') return
+  if (isAudio.value) props.editor.storage.audioBlock.openLibrary(position)
+  else props.editor.storage.videoBlock.openLibrary(position)
+}
+
+function applyEmbed(): void {  const value = draftUrl.value.trim()
   if (!/^https?:\/\//i.test(value)) {
     showFailToast('请输入以 http:// 或 https:// 开头的地址')
     return

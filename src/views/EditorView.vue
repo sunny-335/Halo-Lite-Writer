@@ -28,6 +28,28 @@
       </div>
     </div>
 
+    <div
+      v-if="slash.open"
+      class="slash-menu fixed z-40 w-64 overflow-hidden rounded-xl border border-zinc-200 bg-white py-1 shadow-xl"
+      :style="{ left: `${slash.left}px`, top: `${slash.top}px` }"
+    >
+      <p v-if="slashItems.length === 0" class="px-3 py-2 text-xs text-zinc-400">没有匹配的组件</p>
+      <button
+        v-for="(item, index) in slashItems"
+        :key="item.id"
+        type="button"
+        class="slash-item"
+        :class="{ 'slash-item-active': index === slash.index }"
+        @mousedown.prevent
+        @click="applySlash(item)"
+        @mouseenter="slash.index = index"
+      >
+        <component :is="item.icon" :size="16" />
+        <span class="flex-1 text-left">{{ item.label }}</span>
+        <span v-if="item.hint" class="text-[10px] text-zinc-400">{{ item.hint }}</span>
+      </button>
+    </div>
+
     <EditorToolbar
       :state="toolbarState"
       :uploading="uploading"
@@ -62,10 +84,10 @@
     <van-popup v-model:show="showAttachmentLibrary" position="right" class="writer-attachment-popup" teleport="body">
       <div class="flex h-full flex-col bg-white">
         <header class="flex h-16 shrink-0 items-center justify-between border-b border-zinc-100 px-4">
-          <div><h2 class="text-sm font-semibold">{{ libraryMode === 'gallery' ? '添加图片集图片' : '选择图片' }}</h2><p class="mt-0.5 text-[11px] text-zinc-400">从 Halo 附件库选择，或上传新图片</p></div>
+          <div><h2 class="text-sm font-semibold">{{ libraryTitle }}</h2><p class="mt-0.5 text-[11px] text-zinc-400">从 Halo 附件库选择，或上传新文件</p></div>
           <button type="button" class="header-icon" aria-label="关闭附件库" @click="showAttachmentLibrary = false"><X :size="20" /></button>
         </header>
-        <AttachmentLibrary selectable images-only @select="selectLibraryImage" />
+        <AttachmentLibrary selectable :images-only="libraryImagesOnly" @select="selectLibraryAttachment" />
       </div>
     </van-popup>
 
@@ -74,7 +96,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import type { Editor } from '@tiptap/core'
@@ -95,13 +117,14 @@ import TableHeader from '@tiptap/extension-table-header'
 import TableCell from '@tiptap/extension-table-cell'
 import TextAlign from '@tiptap/extension-text-align'
 import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from 'vant'
-import { CloudUpload, Settings2, X } from 'lucide-vue-next'
+import { CloudUpload, Settings2, X, Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, Type, ImagePlus as ImagePlusIcon, Images as ImagesIcon, Video as VideoIcon, Music as MusicIcon, Globe, Table2 as TableIcon, SquareCode, TextQuote, Minus, List, ListOrdered, ListChecks, Paperclip } from 'lucide-vue-next'
 import AttachmentLibrary from '../components/AttachmentLibrary.vue'
 import EditorToolbar from '../components/EditorToolbar.vue'
 import PostSettingsDialog from '../components/PostSettingsDialog.vue'
 import SyncStatus from '../components/SyncStatus.vue'
 import { ImageBlock } from '../editor/ImageBlock'
 import { AudioBlock, EmbedBlock, GalleryBlock, VideoBlock } from '../editor/MediaBlocks'
+import type { GalleryImage } from '../editor/MediaBlocks'
 import { FontSize, LineHeight } from '../editor/typography'
 import type { Draft, EditorCommand, EditorToolbarState, HaloAttachment, HaloTaxonomy, PostSettingsValue } from '../types'
 import { useDraftStore } from '../stores/drafts'
@@ -131,7 +154,14 @@ const uploading = ref(false)
 const uploadProgress = ref(0)
 const isEmpty = ref(true)
 const characterCount = ref(0)
-const libraryMode = ref<'image' | 'gallery'>('image')
+const libraryMode = ref<'image' | 'gallery' | 'video' | 'audio'>('image')
+const libraryImagesOnly = computed(() => libraryMode.value === 'image' || libraryMode.value === 'gallery')
+const libraryTitle = computed(() => ({
+  image: '选择图片',
+  gallery: '添加图片集图片',
+  video: '选择视频',
+  audio: '选择音频',
+}[libraryMode.value]))
 const toolbarState = reactive<EditorToolbarState>({
   heading: 0, bold: false, italic: false, strike: false, underline: false, highlight: false,
   inlineCode: false, link: false, bulletList: false, orderedList: false, taskList: false,
@@ -144,8 +174,109 @@ let saveTimer: number | undefined
 let loadedDraftId = ''
 let imageTargetPosition: number | null = null
 let galleryTargetPosition: number | null = null
+let mediaTargetPosition: number | null = null
 let painterMarks: { type: string; attrs: Record<string, unknown> }[] = []
 let painterArmed = false
+
+interface SlashItem {
+  id: string
+  label: string
+  icon: Component
+  keywords: string[]
+  hint?: string
+  run: () => void
+}
+
+const slash = reactive({ open: false, query: '', index: 0, left: 0, top: 0, from: 0 })
+
+const SLASH_ITEMS: SlashItem[] = [
+  { id: 'h1', label: '一级标题', hint: 'H1', icon: Heading1, keywords: ['h1', '标题', 'biaoti', 'bt', 'heading', 'yijibiaoti'], run: () => setHeading(1) },
+  { id: 'h2', label: '二级标题', hint: 'H2', icon: Heading2, keywords: ['h2', '标题', 'biaoti', 'bt', 'heading', 'erjibiaoti'], run: () => setHeading(2) },
+  { id: 'h3', label: '三级标题', hint: 'H3', icon: Heading3, keywords: ['h3', '标题', 'biaoti', 'bt', 'heading', 'sanjibiaoti'], run: () => setHeading(3) },
+  { id: 'h4', label: '四级标题', hint: 'H4', icon: Heading4, keywords: ['h4', '标题', 'biaoti', 'bt', 'heading'], run: () => setHeading(4) },
+  { id: 'h5', label: '五级标题', hint: 'H5', icon: Heading5, keywords: ['h5', '标题', 'biaoti', 'bt', 'heading'], run: () => setHeading(5) },
+  { id: 'h6', label: '六级标题', hint: 'H6', icon: Heading6, keywords: ['h6', '标题', 'biaoti', 'bt', 'heading'], run: () => setHeading(6) },
+  { id: 'paragraph', label: '正文', icon: Type, keywords: ['zhengwen', 'zw', 'text', 'paragraph', 'p'], run: () => setHeading(0) },
+  { id: 'image', label: '图片', icon: ImagePlusIcon, keywords: ['图片', 'tupian', 'tp', 'p', 'ph', 'photo', 'pic', 'img', 'image'], run: () => runCommand('image') },
+  { id: 'gallery', label: '图片集', icon: ImagesIcon, keywords: ['图片集', '图集', 'tuji', 'tj', 'gallery', 'images', 'pic'], run: () => runCommand('gallery') },
+  { id: 'video', label: '视频', icon: VideoIcon, keywords: ['视频', 'shipin', 'sp', 'video'], run: () => runCommand('video') },
+  { id: 'audio', label: '音频', icon: MusicIcon, keywords: ['音频', 'yinpin', 'yp', 'audio', 'music'], run: () => runCommand('audio') },
+  { id: 'embed', label: '嵌入网页', icon: Globe, keywords: ['嵌入', '网页', 'qianru', 'embed', 'iframe', 'url'], run: () => runCommand('embed') },
+  { id: 'table', label: '表格', icon: TableIcon, keywords: ['表格', 'biaoge', 'bg', 'table'], run: () => runCommand('table') },
+  { id: 'code', label: '代码块', icon: SquareCode, keywords: ['代码', 'daima', 'dm', 'code', 'codeblock'], run: () => runCommand('codeBlock') },
+  { id: 'quote', label: '引用', icon: TextQuote, keywords: ['引用', 'yinyong', 'yy', 'quote'], run: () => runCommand('quote') },
+  { id: 'bullet', label: '无序列表', icon: List, keywords: ['列表', 'liebiao', 'lb', 'list', 'bullet'], run: () => runCommand('bulletList') },
+  { id: 'ordered', label: '有序列表', icon: ListOrdered, keywords: ['列表', 'liebiao', 'lb', 'list', 'ordered'], run: () => runCommand('orderedList') },
+  { id: 'task', label: '任务列表', icon: ListChecks, keywords: ['任务', 'renwu', 'rw', 'task', 'todo'], run: () => runCommand('taskList') },
+  { id: 'divider', label: '分割线', icon: Minus, keywords: ['分割线', 'fengexian', 'fgx', 'divider', 'hr'], run: () => runCommand('horizontalRule') },
+  { id: 'attachment', label: '附件', icon: Paperclip, keywords: ['附件', 'fujian', 'fj', 'file', 'attachment'], run: () => runCommand('attachment') },
+]
+
+const slashItems = computed<SlashItem[]>(() => {
+  const query = slash.query.trim().toLowerCase()
+  if (!query) return SLASH_ITEMS
+  return SLASH_ITEMS.filter((item) => (
+    item.label.toLowerCase().includes(query)
+    || item.keywords.some((keyword) => keyword.includes(query))
+  ))
+})
+
+function updateSlash(instance: Editor): void {
+  const { $from, empty } = instance.state.selection
+  if (!empty || ['codeBlock', 'embedBlock'].includes($from.parent.type.name)) {
+    slash.open = false
+    return
+  }
+  const before = $from.parent.textBetween(0, $from.parentOffset, '\n', '\n')
+  const match = /(?:^|\s)\/([^\s/]*)$/.exec(before)
+  if (!match) {
+    slash.open = false
+    return
+  }
+  const coords = instance.view.coordsAtPos($from.pos)
+  if (match[1] !== slash.query) slash.index = 0
+  slash.query = match[1]
+  slash.from = Math.max(0, $from.pos - match[1].length - 1)
+  slash.left = Math.max(8, Math.min(coords.left, window.innerWidth - 272))
+  slash.top = Math.max(8, Math.min(coords.bottom + 6, window.innerHeight - 330))
+  slash.index = Math.min(slash.index, Math.max(0, slashItems.value.length - 1))
+  slash.open = true
+}
+
+function applySlash(item: SlashItem): void {
+  if (!editor.value) return
+  const to = editor.value.state.selection.from
+  slash.open = false
+  editor.value.chain().focus().deleteRange({ from: slash.from, to }).run()
+  item.run()
+}
+
+function handleSlashKey(event: KeyboardEvent): boolean {
+  if (!slash.open) return false
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    if (slashItems.value.length) slash.index = (slash.index + 1) % slashItems.value.length
+    return true
+  }
+  if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    if (slashItems.value.length) slash.index = (slash.index - 1 + slashItems.value.length) % slashItems.value.length
+    return true
+  }
+  if (event.key === 'Enter' || event.key === 'Tab') {
+    event.preventDefault()
+    const item = slashItems.value[slash.index]
+    if (item) applySlash(item)
+    else slash.open = false
+    return true
+  }
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    slash.open = false
+    return true
+  }
+  return false
+}
 
 const saveLabel = computed(() => ({
   idle: '编辑中', saving: '正在保存到本机…', saved: '已保存到本机', error: '本地保存失败',
@@ -212,15 +343,21 @@ const editor = useEditor({
   ],
   editorProps: {
     attributes: { 'aria-label': '文章正文', spellcheck: 'true' },
-    handleKeyDown: (_view, event) => handleShortcut(event),
+    handleKeyDown: (_view, event) => {
+      if (handleSlashKey(event)) return true
+      return handleShortcut(event)
+    },
   },
   onCreate: ({ editor: instance }) => {
     instance.storage.imageBlock.openLibrary = openImageLibrary
     instance.storage.galleryBlock.openLibrary = openGalleryLibrary
+    instance.storage.audioBlock.openLibrary = (position: number) => openMediaLibrary(position, 'audio')
+    instance.storage.videoBlock.openLibrary = (position: number) => openMediaLibrary(position, 'video')
     updateEditorState(instance)
   },
   onTransaction: ({ editor: instance }) => updateEditorState(instance),
   onUpdate: ({ editor: instance }) => {
+    updateSlash(instance)
     if (!draft.value) return
     draft.value.html = instance.getHTML()
     draft.value.json = instance.getJSON()
@@ -231,6 +368,7 @@ const editor = useEditor({
     const { from, to } = instance.state.selection
     draft.value.cursor = { from, to }
     if (painterArmed && from !== to) applyPainterMarks(instance)
+    else updateSlash(instance)
     scheduleSave()
   },
 })
@@ -467,6 +605,7 @@ function openImageLibrary(position: number): void {
   libraryMode.value = 'image'
   imageTargetPosition = position
   galleryTargetPosition = null
+  mediaTargetPosition = null
   showAttachmentLibrary.value = true
 }
 
@@ -478,30 +617,73 @@ function openGalleryLibrary(position: number): void {
   libraryMode.value = 'gallery'
   galleryTargetPosition = position
   imageTargetPosition = null
+  mediaTargetPosition = null
   showAttachmentLibrary.value = true
 }
 
-function selectLibraryImage(attachment: HaloAttachment, url: string): void {
-  if (!attachment.spec.mediaType?.startsWith('image/')) {
-    showFailToast('请选择图片附件')
+function openMediaLibrary(position: number, mode: 'audio' | 'video'): void {
+  if (!settings.isConfigured) {
+    showFailToast('请先在设置中配置 Halo 连接')
     return
   }
+  libraryMode.value = mode
+  mediaTargetPosition = position
+  imageTargetPosition = null
+  galleryTargetPosition = null
+  showAttachmentLibrary.value = true
+}
+
+function selectLibraryAttachment(attachment: HaloAttachment, url: string): void {
+  const mediaType = attachment.spec.mediaType ?? ''
   const alt = attachment.spec.displayName || attachment.metadata.name
-  if (libraryMode.value === 'gallery' && galleryTargetPosition !== null && editor.value) {
-    const node = editor.value.state.doc.nodeAt(galleryTargetPosition)
-    if (node?.type.name === 'galleryBlock') {
-      const images = [...((node.attrs.images ?? []) as { src: string; alt?: string }[]), { src: url, alt }]
-      editor.value.chain().focus().setNodeSelection(galleryTargetPosition).updateAttributes('galleryBlock', { images }).run()
-      showSuccessToast('已添加到图片集')
+
+  if (libraryMode.value === 'gallery') {
+    if (!mediaType.startsWith('image/')) {
+      showFailToast('请选择图片附件')
       return
     }
+    if (galleryTargetPosition !== null && editor.value) {
+      const node = editor.value.state.doc.nodeAt(galleryTargetPosition)
+      if (node?.type.name === 'galleryBlock') {
+        const images = [...((node.attrs.images ?? []) as GalleryImage[]), { src: url, alt, aspectRatio: 0 }]
+        editor.value.chain().focus().setNodeSelection(galleryTargetPosition).updateAttributes('galleryBlock', { images }).run()
+        showSuccessToast('已添加到图片集')
+        return
+      }
+    }
+    insertBlock('galleryBlock', { images: [{ src: url, alt, aspectRatio: 0 }] })
+    galleryTargetPosition = null
+    showAttachmentLibrary.value = false
+    return
   }
-  if (imageTargetPosition !== null && editor.value?.state.doc.nodeAt(imageTargetPosition)?.type.name === 'imageBlock') {
-    editor.value.chain().focus().setNodeSelection(imageTargetPosition).updateAttributes('imageBlock', { src: url, alt }).run()
+
+  if (libraryMode.value === 'image') {
+    if (!mediaType.startsWith('image/')) {
+      showFailToast('请选择图片附件')
+      return
+    }
+    if (imageTargetPosition !== null && editor.value?.state.doc.nodeAt(imageTargetPosition)?.type.name === 'imageBlock') {
+      editor.value.chain().focus().setNodeSelection(imageTargetPosition).updateAttributes('imageBlock', { src: url, alt }).run()
+    } else {
+      insertBlock('imageBlock', { src: url, alt, href: '', caption: '' })
+    }
+    imageTargetPosition = null
+    showAttachmentLibrary.value = false
+    return
+  }
+
+  const expected = libraryMode.value
+  if (!mediaType.startsWith(`${expected}/`)) {
+    showFailToast(`请选择${expected === 'video' ? '视频' : '音频'}附件`)
+    return
+  }
+  const nodeType = expected === 'video' ? 'videoBlock' : 'audioBlock'
+  if (mediaTargetPosition !== null && editor.value?.state.doc.nodeAt(mediaTargetPosition)?.type.name === nodeType) {
+    editor.value.chain().focus().setNodeSelection(mediaTargetPosition).updateAttributes(nodeType, { src: url, title: alt }).run()
   } else {
-    insertBlock('imageBlock', { src: url, alt, href: '', caption: '' })
+    insertBlock(nodeType, { src: url, title: alt })
   }
-  imageTargetPosition = null
+  mediaTargetPosition = null
   showAttachmentLibrary.value = false
 }
 
@@ -575,6 +757,7 @@ function savePostSettings(value: PostSettingsValue): void {
 }
 
 function onScroll(): void {
+  if (slash.open) slash.open = false
   if (!draft.value || !scrollContainer.value) return
   draft.value.scrollTop = scrollContainer.value.scrollTop
   scheduleSave()
@@ -608,4 +791,7 @@ onBeforeUnmount(() => {
 .header-icon { @apply flex h-11 w-11 items-center justify-center rounded-xl text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-40; }
 .dialog-input { @apply h-11 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm outline-none focus:border-zinc-500 focus:bg-white; }
 .writer-attachment-popup { width: min(100%, 960px); height: 100%; }
+.slash-menu { max-height: 320px; overflow-y: auto; }
+.slash-item { @apply flex w-full items-center gap-2.5 px-3 py-2 text-xs text-zinc-600 transition; }
+.slash-item-active { @apply bg-zinc-100 text-zinc-900; }
 </style>

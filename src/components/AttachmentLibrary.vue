@@ -16,35 +16,41 @@
     <div class="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
       <van-empty v-if="!settings.isConfigured" image-size="88" description="请先在设置中配置 Halo 连接" />
       <div v-else-if="loading" class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-        <van-skeleton v-for="index in 8" :key="index" class="rounded-xl border border-zinc-200 bg-white p-3"><template #template><div class="aspect-square rounded-lg bg-zinc-100" /></template></van-skeleton>
+        <div v-for="index in 8" :key="index" class="rounded-xl border border-zinc-200 bg-white p-3">
+          <div class="aspect-square animate-pulse rounded-lg bg-zinc-100" />
+          <div class="mt-2 h-3 w-2/3 animate-pulse rounded bg-zinc-100" />
+        </div>
       </div>
-      <van-empty v-else-if="attachments.length === 0" image-size="88" :description="imagesOnly ? '附件库中还没有图片' : '附件库中还没有文件'" />
+      <van-empty v-else-if="cards.length === 0" image-size="88" :description="imagesOnly ? '附件库中还没有图片' : '附件库中还没有文件'" />
       <template v-else>
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           <article
-            v-for="attachment in attachments"
-            :key="attachment.metadata.name"
-            class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition hover:border-zinc-400"
+            v-for="card in cards"
+            :key="card.raw.metadata.name"
+            class="attachment-card group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition hover:border-zinc-400"
             :class="{ 'cursor-pointer': selectable }"
-            @click="selectable && select(attachment)"
+            @click="selectable ? select(card.raw) : openPreview(card.raw)"
           >
-            <div class="relative flex aspect-square items-center justify-center overflow-hidden bg-zinc-100" @click="selectable ? select(attachment) : openPreview(attachment)">
-              <img v-if="isImage(attachment) && urlOf(attachment)" :src="thumbnailOf(attachment)" :alt="nameOf(attachment)" loading="lazy" class="h-full w-full object-cover transition group-hover:scale-[1.02]" />
-              <video v-else-if="isVideo(attachment) && urlOf(attachment)" :src="urlOf(attachment)" preload="metadata" class="h-full w-full object-cover" />
+            <div class="relative flex aspect-square items-center justify-center overflow-hidden bg-zinc-100">
+              <img v-if="card.image && card.thumb" :src="card.thumb" :alt="card.name" loading="lazy" decoding="async" class="h-full w-full object-cover" />
+              <div v-else-if="card.video" class="flex h-full w-full flex-col items-center justify-center bg-zinc-900 text-zinc-300">
+                <Play :size="30" stroke-width="1.4" />
+                <span class="mt-1 text-[10px]">视频</span>
+              </div>
               <FileText v-else :size="38" stroke-width="1.3" class="text-zinc-300" />
-              <span v-if="selectable" class="absolute inset-x-3 bottom-3 flex h-9 items-center justify-center rounded-lg bg-zinc-900/90 text-xs font-medium text-white opacity-100 sm:opacity-0 sm:transition sm:group-hover:opacity-100">选择此图片</span>
-              <span v-else-if="isImage(attachment) || isVideo(attachment)" class="absolute inset-0 flex items-center justify-center bg-zinc-900/0 transition group-hover:bg-zinc-900/20">
+              <span v-if="selectable" class="absolute inset-x-3 bottom-3 flex h-9 items-center justify-center rounded-lg bg-zinc-900/90 text-xs font-medium text-white opacity-100 sm:opacity-0 sm:transition sm:group-hover:opacity-100">选择</span>
+              <span v-else-if="card.image || card.video" class="absolute inset-0 flex items-center justify-center bg-zinc-900/0 transition group-hover:bg-zinc-900/20">
                 <ZoomIn :size="22" class="text-white opacity-0 drop-shadow transition group-hover:opacity-100" />
               </span>
             </div>
             <div class="p-3">
-              <p class="truncate text-xs font-medium text-zinc-700" :title="nameOf(attachment)">{{ nameOf(attachment) }}</p>
-              <p class="mt-1 text-[10px] text-zinc-400">{{ formatSize(attachment.spec.size) }} · {{ attachment.spec.mediaType || '文件' }}</p>
+              <p class="truncate text-xs font-medium text-zinc-700" :title="card.name">{{ card.name }}</p>
+              <p class="mt-1 text-[10px] text-zinc-400">{{ card.sizeLabel }} · {{ card.raw.spec.mediaType || '文件' }}</p>
               <div v-if="!selectable" class="mt-3 flex items-center gap-1">
-                <button type="button" class="card-action" title="预览" @click.stop="openPreview(attachment)"><Eye :size="14" /></button>
-                <a v-if="urlOf(attachment)" :href="urlOf(attachment)" target="_blank" rel="noopener" class="card-action" title="打开附件"><ExternalLink :size="14" /></a>
-                <button type="button" class="card-action" title="复制链接" @click.stop="copyUrl(attachment)"><Copy :size="14" /></button>
-                <button type="button" class="card-action ml-auto text-red-500" title="删除附件" @click.stop="remove(attachment)"><Trash2 :size="14" /></button>
+                <button type="button" class="card-action" title="预览" @click.stop="openPreview(card.raw)"><Eye :size="14" /></button>
+                <a v-if="card.url" :href="card.url" target="_blank" rel="noopener" class="card-action" title="打开附件"><ExternalLink :size="14" /></a>
+                <button type="button" class="card-action" title="复制链接" @click.stop="copyUrl(card.raw)"><Copy :size="14" /></button>
+                <button type="button" class="card-action ml-auto text-red-500" title="删除附件" @click.stop="remove(card.raw)"><Trash2 :size="14" /></button>
               </div>
             </div>
           </article>
@@ -55,17 +61,17 @@
       </template>
     </div>
 
-    <input ref="fileInput" type="file" multiple class="hidden" :accept="imagesOnly ? 'image/*' : undefined" @change="uploadFiles" />
+    <input ref="fileInput" type="file" multiple class="hidden" :accept="accept" @change="uploadFiles" />
 
-    <van-popup v-model:show="showPreview" position="center" round teleport="body" class="w-[min(94vw,900px)]">
+    <van-popup v-model:show="showPreview" position="center" round teleport="body" class="w-[min(94vw,900px)]" destroy-on-close @closed="preview = null">
       <div v-if="preview" class="attachment-preview flex max-h-[88dvh] flex-col">
         <div class="flex items-center justify-between border-b border-zinc-100 px-4 py-3">
           <p class="min-w-0 truncate text-sm font-medium">{{ nameOf(preview) }}</p>
-          <button type="button" class="card-action" aria-label="关闭预览" @click="showPreview = false"><X :size="18" /></button>
+          <button type="button" class="card-action" aria-label="关闭预览" @click="closePreview"><X :size="18" /></button>
         </div>
         <div class="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-zinc-950/95 p-3">
           <img v-if="isImage(preview)" :src="urlOf(preview)" :alt="nameOf(preview)" class="max-h-[70dvh] w-auto max-w-full object-contain" />
-          <video v-else-if="isVideo(preview)" :src="urlOf(preview)" controls autoplay class="max-h-[70dvh] w-full" />
+          <video v-else-if="isVideo(preview)" ref="previewVideo" :src="urlOf(preview)" controls autoplay playsinline class="max-h-[70dvh] w-full" />
           <div v-else class="flex flex-col items-center gap-3 py-10 text-zinc-300">
             <FileText :size="46" stroke-width="1.2" />
             <p class="text-xs">该附件类型暂不支持预览</p>
@@ -82,14 +88,24 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
-import { Copy, ExternalLink, Eye, FileText, RefreshCw, Search, Trash2, Upload, X, ZoomIn } from 'lucide-vue-next'
+import { Copy, ExternalLink, Eye, FileText, Play, RefreshCw, Search, Trash2, Upload, X, ZoomIn } from 'lucide-vue-next'
 import type { HaloAttachment } from '../types'
 import { deleteAttachment, fetchAttachments } from '../lib/halo'
 import { uploadAttachment } from '../lib/uploader'
 import { copyText, normalizeSiteUrl } from '../lib/utils'
 import { useSettingsStore } from '../stores/settings'
+
+interface AttachmentCard {
+  raw: HaloAttachment
+  name: string
+  url: string
+  thumb: string
+  image: boolean
+  video: boolean
+  sizeLabel: string
+}
 
 const props = withDefaults(defineProps<{
   selectable?: boolean
@@ -108,7 +124,19 @@ const hasNext = ref(false)
 const fileInput = ref<HTMLInputElement>()
 const showPreview = ref(false)
 const preview = ref<HaloAttachment | null>(null)
+const previewVideo = ref<HTMLVideoElement>()
 let page = 1
+
+function closePreview(): void {
+  previewVideo.value?.pause()
+  showPreview.value = false
+}
+
+watch(showPreview, (visible) => {
+  if (!visible) previewVideo.value?.pause()
+})
+
+const accept = computed(() => (props.imagesOnly ? 'image/*' : undefined))
 
 function absoluteUrl(url?: string): string {
   if (!url) return ''
@@ -142,12 +170,22 @@ function formatSize(size?: number): string {
   return `${(size / 1024 / 1024).toFixed(1)} MB`
 }
 
+const cards = computed<AttachmentCard[]>(() => attachments.value.map((raw) => ({
+  raw,
+  name: nameOf(raw),
+  url: urlOf(raw),
+  thumb: isImage(raw) ? thumbnailOf(raw) : '',
+  image: isImage(raw),
+  video: isVideo(raw),
+  sizeLabel: formatSize(raw.spec.size),
+})))
+
 async function reload(): Promise<void> {
   if (!settings.isConfigured || loading.value) return
   loading.value = true
   page = 1
   try {
-    const result = await fetchAttachments(settings.config, { page, keyword: keyword.value, imagesOnly: props.imagesOnly })
+    const result = await fetchAttachments(settings.config, { page, size: 24, keyword: keyword.value, imagesOnly: props.imagesOnly })
     attachments.value = result.items ?? []
     hasNext.value = Boolean(result.hasNext)
   } catch (error) {
@@ -161,7 +199,7 @@ async function loadMore(): Promise<void> {
   if (loadingMore.value || !hasNext.value) return
   loadingMore.value = true
   try {
-    const result = await fetchAttachments(settings.config, { page: page + 1, keyword: keyword.value, imagesOnly: props.imagesOnly })
+    const result = await fetchAttachments(settings.config, { page: page + 1, size: 24, keyword: keyword.value, imagesOnly: props.imagesOnly })
     page += 1
     attachments.value.push(...(result.items ?? []))
     hasNext.value = Boolean(result.hasNext)
@@ -262,5 +300,9 @@ onMounted(reload)
 }
 .card-action {
   @apply flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900;
+}
+.attachment-card {
+  content-visibility: auto;
+  contain-intrinsic-size: 260px;
 }
 </style>

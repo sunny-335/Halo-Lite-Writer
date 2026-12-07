@@ -71,10 +71,7 @@ export type ShortcutMap = Record<ShortcutAction, string>
 
 export interface HaloSettings {
   siteUrl: string
-  authMode: 'pat' | 'basic'
   token: string
-  username: string
-  password: string
   storagePolicy: string
   shortcuts: ShortcutMap
 }
@@ -155,6 +152,13 @@ export interface HaloAttachment {
     permalink?: string
     thumbnails?: Record<string, string>
   }
+}
+
+export interface HaloConfigMap {
+  apiVersion?: string
+  kind?: string
+  metadata: HaloMetadata
+  data?: Record<string, string>
 }
 
 export interface HaloListResult<T> {

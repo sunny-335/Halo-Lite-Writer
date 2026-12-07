@@ -10,6 +10,7 @@ declare module 'vue' {
     AttachmentLibrary: typeof import('./components/AttachmentLibrary.vue')['default']
     DraftHistory: typeof import('./components/DraftHistory.vue')['default']
     EditorToolbar: typeof import('./components/EditorToolbar.vue')['default']
+    PatDialog: typeof import('./components/PatDialog.vue')['default']
     PostSettingsDialog: typeof import('./components/PostSettingsDialog.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']

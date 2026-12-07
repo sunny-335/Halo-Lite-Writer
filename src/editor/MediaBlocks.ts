@@ -3,6 +3,10 @@ import { VueNodeViewRenderer } from '@tiptap/vue-3'
 import MediaBlockNode from './MediaBlockNode.vue'
 import GalleryBlockNode from './GalleryBlockNode.vue'
 
+export interface MediaBlockStorage {
+  openLibrary: (position: number) => void
+}
+
 function sharedAttributes() {
   return {
     src: { default: null },
@@ -11,7 +15,11 @@ function sharedAttributes() {
   }
 }
 
-export const AudioBlock = Node.create({
+function mediaStorage(): MediaBlockStorage {
+  return { openLibrary: () => {} }
+}
+
+export const AudioBlock = Node.create<Record<string, never>, MediaBlockStorage>({
   name: 'audioBlock',
   group: 'block',
   atom: true,
@@ -27,9 +35,10 @@ export const AudioBlock = Node.create({
     return ['figure', { 'data-type': 'audio-block' }, ...children]
   },
   addNodeView: () => VueNodeViewRenderer(MediaBlockNode),
+  addStorage: mediaStorage,
 })
 
-export const VideoBlock = Node.create({
+export const VideoBlock = Node.create<Record<string, never>, MediaBlockStorage>({
   name: 'videoBlock',
   group: 'block',
   atom: true,
@@ -45,6 +54,7 @@ export const VideoBlock = Node.create({
     return ['figure', { 'data-type': 'video-block' }, ...children]
   },
   addNodeView: () => VueNodeViewRenderer(MediaBlockNode),
+  addStorage: mediaStorage,
 })
 
 export const EmbedBlock = Node.create({
@@ -79,6 +89,12 @@ export const EmbedBlock = Node.create({
   addNodeView: () => VueNodeViewRenderer(MediaBlockNode),
 })
 
+export interface GalleryImage {
+  src: string
+  alt?: string
+  aspectRatio?: number
+}
+
 export interface GalleryBlockStorage {
   openLibrary: (position: number) => void
 }
@@ -89,44 +105,89 @@ export const GalleryBlock = Node.create<Record<string, never>, GalleryBlockStora
   atom: true,
   draggable: true,
   selectable: true,
+
   addAttributes() {
     return {
       images: {
         default: [],
-        parseHTML: (element) => {
-          const raw = element.getAttribute('data-images')
-          if (raw) {
-            try {
-              const parsed = JSON.parse(raw) as { src?: string; alt?: string }[]
-              if (Array.isArray(parsed)) return parsed.filter((item) => item?.src)
-            } catch {
-              // 回退到读取 img 标签
-            }
-          }
-          return Array.from(element.querySelectorAll('img')).map((image) => ({
+        parseHTML: (element: HTMLElement) => Array.from(element.querySelectorAll('img')).map((image) => {
+          const parent = image.parentElement
+          return {
             src: image.getAttribute('src') ?? '',
             alt: image.getAttribute('alt') ?? '',
-          })).filter((item) => item.src)
+            aspectRatio: Number(parent?.getAttribute('data-aspect-ratio') ?? image.getAttribute('data-aspect-ratio')) || 0,
+          }
+        }).filter((image: GalleryImage) => image.src),
+      },
+      groupSize: {
+        default: 3,
+        parseHTML: (element: HTMLElement) => Number(element.getAttribute('data-group-size')) || 3,
+      },
+      layout: {
+        default: 'auto',
+        parseHTML: (element: HTMLElement) => element.getAttribute('data-layout') || 'auto',
+      },
+      gap: {
+        default: 8,
+        parseHTML: (element: HTMLElement) => {
+          const gap = Number(element.getAttribute('data-gap'))
+          return Number.isNaN(gap) || gap < 0 ? 8 : gap
         },
       },
     }
   },
-  parseHTML: () => [{ tag: 'figure[data-type="gallery-block"]' }],
+
+  parseHTML: () => [
+    { tag: 'div[data-type="gallery"]' },
+    { tag: 'figure[data-type="gallery-block"]' },
+  ],
+
   renderHTML({ node }) {
-    const images = (node.attrs.images ?? []) as { src: string; alt?: string }[]
-    if (!images.length) return ['figure', { 'data-type': 'gallery-block' }]
+    const images = (node.attrs.images ?? []) as GalleryImage[]
+    if (!images.length) return ['div', { 'data-type': 'gallery', 'data-group-size': '3', 'data-layout': 'auto', 'data-gap': '8' }]
+    const groupSize = Number(node.attrs.groupSize) || 3
+    const layout = String(node.attrs.layout || 'auto')
+    const gap = Number(node.attrs.gap ?? 8)
+    const groups = images.reduce<GalleryImage[][]>((result, image, index) => {
+      const groupIndex = Math.floor(index / groupSize)
+      result[groupIndex] = result[groupIndex] || []
+      result[groupIndex].push(image)
+      return result
+    }, [])
     return [
-      'figure',
+      'div',
       {
-        'data-type': 'gallery-block',
-        'data-images': JSON.stringify(images),
-        class: 'gallery-grid',
-        style: 'display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px',
+        'data-type': 'gallery',
+        'data-group-size': String(groupSize),
+        'data-layout': layout,
+        'data-gap': String(gap),
       },
-      ...images.map((image) => ['img', { src: image.src, alt: image.alt ?? '', loading: 'lazy', style: 'width:100%;border-radius:8px' }]),
+      [
+        'div',
+        { style: `display: grid; gap: ${gap}px;` },
+        ...groups.map((group) => [
+          'div',
+          { 'data-type': 'gallery-group', style: `display: flex; flex-direction: row; justify-content: center; gap: ${gap}px;` },
+          ...group.map((image) => [
+            'div',
+            {
+              style: `flex: ${layout === 'square' ? '1' : String(image.aspectRatio || 0)} 1 0%;${layout === 'square' ? 'aspect-ratio: 1/1;' : ''}`,
+              'data-aspect-ratio': String(image.aspectRatio || 0),
+            },
+            ['img', {
+              src: image.src,
+              alt: image.alt ?? '',
+              'data-type': 'gallery-image',
+              style: 'width: 100%; height: 100%; margin: 0; object-fit: cover;',
+            }],
+          ]),
+        ]),
+      ],
     ]
   },
+
   addNodeView: () => VueNodeViewRenderer(GalleryBlockNode),
+
   addStorage() {
     return { openLibrary: () => {} }
   },
