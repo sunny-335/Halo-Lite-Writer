@@ -8,12 +8,17 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     AttachmentLibrary: typeof import('./components/AttachmentLibrary.vue')['default']
+    BlockHandle: typeof import('./components/BlockHandle.vue')['default']
+    ColorPalette: typeof import('./components/ColorPalette.vue')['default']
     DraftHistory: typeof import('./components/DraftHistory.vue')['default']
+    EditorOutline: typeof import('./components/EditorOutline.vue')['default']
     EditorToolbar: typeof import('./components/EditorToolbar.vue')['default']
+    InstallAppButton: typeof import('./components/InstallAppButton.vue')['default']
     PatDialog: typeof import('./components/PatDialog.vue')['default']
     PostSettingsDialog: typeof import('./components/PostSettingsDialog.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    SearchReplacePanel: typeof import('./components/SearchReplacePanel.vue')['default']
     SyncStatus: typeof import('./components/SyncStatus.vue')['default']
     VanActionSheet: typeof import('vant/es')['ActionSheet']
     VanCheckbox: typeof import('vant/es')['Checkbox']

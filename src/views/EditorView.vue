@@ -8,28 +8,37 @@
         </div>
       </div>
       <div class="flex shrink-0 items-center gap-1">
+        <span class="mr-1 shrink-0 text-[11px] text-zinc-400">{{ characterCount }} 字</span>
         <button type="button" class="header-icon" aria-label="文章设置" title="文章设置" @click="showPostSettings = true"><Settings2 :size="19" stroke-width="1.8" /></button>
         <button type="button" class="header-icon md:!w-auto md:gap-2 md:px-3" aria-label="保存到 Halo" title="保存到 Halo" :disabled="draft?.syncStatus === 'syncing'" @click="saveToHalo"><CloudUpload :size="19" stroke-width="1.8" /><span class="hidden text-xs font-medium md:inline">保存</span></button>
         <button type="button" class="ml-1 h-10 rounded-xl bg-zinc-900 px-4 text-xs font-medium text-white shadow-sm transition hover:bg-zinc-700 disabled:opacity-40" :disabled="draft?.syncStatus === 'syncing'" @click="publish">发布</button>
       </div>
     </header>
 
-    <div ref="scrollContainer" class="min-h-0 flex-1 overflow-y-auto overscroll-contain" @scroll.passive="onScroll">
-      <div class="mx-auto min-h-full w-full max-w-[780px] px-5 pb-20 pt-8 md:px-10 md:pt-12">
-        <input v-if="draft" v-model="draft.title" class="mb-7 w-full border-0 bg-transparent text-[32px] font-semibold leading-tight tracking-[-0.035em] text-zinc-900 outline-none placeholder:text-zinc-300 md:text-[40px]" placeholder="无标题文章" aria-label="文章标题" @input="onDirty" />
-        <div class="relative writer-editor" :class="{ 'format-painter-active': toolbarState.formatPainter }">
-          <span v-if="isEmpty" class="pointer-events-none absolute left-0 top-0 text-[17px] leading-[1.85] text-zinc-300">开始书写，内容会自动保存在本机…</span>
-          <EditorContent :editor="editor" class="min-h-[45vh]" />
-        </div>
-        <div class="mt-12 flex items-center justify-between border-t border-zinc-100 pt-4 text-[11px] text-zinc-400">
-          <span>{{ characterCount }} 字 · 离线自动保存</span>
-          <span v-if="toolbarState.formatPainter" class="rounded-full bg-zinc-900 px-3 py-1 text-[10px] text-white">格式刷已启用，请选择目标文字</span>
+    <div class="flex min-h-0 flex-1">
+      <div ref="scrollContainer" class="min-w-0 flex-1 overflow-y-auto overscroll-contain" @scroll.passive="onScroll">
+        <div class="mx-auto min-h-full w-full max-w-[780px] px-5 pb-6 pt-8 md:px-10 md:pt-12">
+          <input v-if="draft" v-model="draft.title" class="mb-7 w-full border-0 bg-transparent text-[32px] font-semibold leading-tight tracking-[-0.035em] text-zinc-900 outline-none placeholder:text-zinc-300 md:text-[40px]" placeholder="无标题文章" aria-label="文章标题" @input="onDirty" />
+          <div class="relative writer-editor" :class="{ 'format-painter-active': toolbarState.formatPainter }">
+            <span v-if="isEmpty" class="pointer-events-none absolute left-0 top-0 text-[17px] leading-[1.85] text-zinc-300">开始书写，输入 / 可插入组件…</span>
+            <EditorContent :editor="editor" class="min-h-[30vh]" />
+            <BlockHandle v-if="editor" :editor="editor" />
+          </div>
+          <div v-if="toolbarState.formatPainter" class="mt-6 flex items-center justify-end border-t border-zinc-100 pt-3 text-[11px] text-zinc-400">
+            <span class="rounded-full bg-zinc-900 px-3 py-1 text-[10px] text-white">格式刷已启用，请选择目标文字</span>
+          </div>
         </div>
       </div>
+      <EditorOutline :items="outlineItems" :active-pos="activeHeadingPos" @jump="jumpToHeading" />
+    </div>
+
+    <div v-if="showSearch && editor" class="fixed right-4 top-20 z-50">
+      <SearchReplacePanel :editor="editor" @close="showSearch = false" />
     </div>
 
     <div
       v-if="slash.open"
+      ref="slashMenu"
       class="slash-menu fixed z-40 w-64 overflow-hidden rounded-xl border border-zinc-200 bg-white py-1 shadow-xl"
       :style="{ left: `${slash.left}px`, top: `${slash.top}px` }"
     >
@@ -59,6 +68,8 @@
       @font-size="setFontSize"
       @line-height="setLineHeight"
       @color="setColor"
+      @highlight-color="setHighlightColor"
+      @table-insert="insertTableWithOptions"
     />
 
     <input ref="attachmentInput" type="file" multiple class="hidden" @change="onAttachmentFileChange" />
@@ -87,7 +98,7 @@
           <div><h2 class="text-sm font-semibold">{{ libraryTitle }}</h2><p class="mt-0.5 text-[11px] text-zinc-400">从 Halo 附件库选择，或上传新文件</p></div>
           <button type="button" class="header-icon" aria-label="关闭附件库" @click="showAttachmentLibrary = false"><X :size="20" /></button>
         </header>
-        <AttachmentLibrary selectable :images-only="libraryImagesOnly" @select="selectLibraryAttachment" />
+        <AttachmentLibrary selectable :media-kind="libraryMediaKind" @select="selectLibraryAttachment" />
       </div>
     </van-popup>
 
@@ -122,6 +133,10 @@ import AttachmentLibrary from '../components/AttachmentLibrary.vue'
 import EditorToolbar from '../components/EditorToolbar.vue'
 import PostSettingsDialog from '../components/PostSettingsDialog.vue'
 import SyncStatus from '../components/SyncStatus.vue'
+import BlockHandle from '../components/BlockHandle.vue'
+import EditorOutline, { type OutlineItem } from '../components/EditorOutline.vue'
+import SearchReplacePanel from '../components/SearchReplacePanel.vue'
+import { SearchReplace } from '../editor/searchReplace'
 import { ImageBlock } from '../editor/ImageBlock'
 import { AudioBlock, EmbedBlock, GalleryBlock, VideoBlock } from '../editor/MediaBlocks'
 import type { GalleryImage } from '../editor/MediaBlocks'
@@ -143,6 +158,10 @@ const attachmentInput = ref<HTMLInputElement>()
 const showPostSettings = ref(false)
 const showAttachmentLibrary = ref(false)
 const showLinkDialog = ref(false)
+const showSearch = ref(false)
+const slashMenu = ref<HTMLElement>()
+const outlineItems = ref<OutlineItem[]>([])
+const activeHeadingPos = ref(-1)
 const linkUrl = ref('')
 const linkText = ref('')
 const linkNewWindow = ref(true)
@@ -155,7 +174,11 @@ const uploadProgress = ref(0)
 const isEmpty = ref(true)
 const characterCount = ref(0)
 const libraryMode = ref<'image' | 'gallery' | 'video' | 'audio'>('image')
-const libraryImagesOnly = computed(() => libraryMode.value === 'image' || libraryMode.value === 'gallery')
+const libraryMediaKind = computed<'image' | 'video' | 'audio'>(() => {
+  if (libraryMode.value === 'video') return 'video'
+  if (libraryMode.value === 'audio') return 'audio'
+  return 'image'
+})
 const libraryTitle = computed(() => ({
   image: '选择图片',
   gallery: '添加图片集图片',
@@ -310,6 +333,18 @@ function updateEditorState(instance: Editor): void {
     instance.isActive('heading') ? instance.getAttributes('heading').lineHeight ?? '' : instance.getAttributes('paragraph').lineHeight ?? '',
   )
   toolbarState.table = instance.isActive('table')
+  const headings: OutlineItem[] = []
+  let active = -1
+  const selectionFrom = instance.state.selection.from
+  instance.state.doc.descendants((node, pos) => {
+    if (node.type.name === 'heading') {
+      headings.push({ level: Number(node.attrs.level) || 1, text: node.textContent, pos })
+      if (pos <= selectionFrom) active = pos
+    }
+    return true
+  })
+  outlineItems.value = headings
+  activeHeadingPos.value = active
   toolbarState.formatPainter = painterArmed
   toolbarState.canUndo = instance.can().undo()
   toolbarState.canRedo = instance.can().redo()
@@ -326,7 +361,7 @@ const editor = useEditor({
     FontSize,
     LineHeight,
     Underline,
-    Highlight,
+    Highlight.configure({ multicolor: true }),
     Superscript,
     Subscript,
     Link.configure({ openOnClick: false, autolink: true }),
@@ -342,10 +377,16 @@ const editor = useEditor({
     VideoBlock,
     GalleryBlock,
     EmbedBlock,
+    SearchReplace,
   ],
   editorProps: {
     attributes: { 'aria-label': '文章正文', spellcheck: 'true' },
     handleKeyDown: (_view, event) => {
+      if ((event.metaKey || event.ctrlKey) && ['f', 'h'].includes(event.key.toLowerCase())) {
+        event.preventDefault()
+        showSearch.value = true
+        return true
+      }
       if (handleSlashKey(event)) return true
       return handleShortcut(event)
     },
@@ -502,6 +543,30 @@ function setColor(value: string): void {
   else editor.value.chain().focus().unsetColor().run()
 }
 
+function setHighlightColor(color: string): void {
+  if (!editor.value) return
+  if (color) editor.value.chain().focus().setHighlight({ color }).run()
+  else editor.value.chain().focus().unsetHighlight().run()
+}
+
+function insertTableWithOptions(options: { rows: number; cols: number; header: boolean }): void {
+  editor.value?.chain().focus().insertTable({ rows: options.rows, cols: options.cols, withHeaderRow: options.header }).run()
+}
+
+function jumpToHeading(pos: number): void {
+  if (!editor.value) return
+  editor.value.chain().focus().setTextSelection(pos + 1).run()
+  const dom = editor.value.view.nodeDOM(pos)
+  if (dom instanceof HTMLElement) dom.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+// 斜杠菜单键盘选择时自动滚动到可见区域
+watch([() => slash.index, () => slash.query], () => {
+  void nextTick(() => {
+    slashMenu.value?.querySelector('.slash-item-active')?.scrollIntoView({ block: 'nearest' })
+  })
+})
+
 function applyPainterMarks(instance: Editor): void {
   const marks = painterMarks
   painterArmed = false
@@ -532,6 +597,10 @@ function toggleFormatPainter(): void {
 }
 
 function runCommand(command: EditorCommand): void {
+  if (command === 'search') {
+    showSearch.value = true
+    return
+  }
   if (command === 'image') {
     insertBlock('imageBlock', { src: null, alt: '', href: '', caption: '' })
     return
@@ -589,6 +658,11 @@ function runCommand(command: EditorCommand): void {
     case 'addColumnAfter': chain.addColumnAfter().run(); break
     case 'deleteColumn': chain.deleteColumn().run(); break
     case 'deleteTable': chain.deleteTable().run(); break
+    case 'mergeCells': chain.mergeCells().run(); break
+    case 'splitCell': chain.splitCell().run(); break
+    case 'toggleHeaderRow': chain.toggleHeaderRow().run(); break
+    case 'toggleHeaderColumn': chain.toggleHeaderColumn().run(); break
+    case 'toggleHeaderCell': chain.toggleHeaderCell().run(); break
   }
 }
 

@@ -101,7 +101,7 @@
         <div><h2 class="text-sm font-semibold">选择文章封面</h2><p class="mt-0.5 text-[11px] text-zinc-400">可上传新图片或选择已有图片</p></div>
         <button type="button" class="icon-button" aria-label="关闭附件库" @click="showCoverLibrary = false"><X :size="20" /></button>
       </header>
-      <AttachmentLibrary selectable images-only @select="selectCover" />
+      <AttachmentLibrary selectable media-kind="image" @select="selectCover" />
     </div>
   </van-popup>
 </template>

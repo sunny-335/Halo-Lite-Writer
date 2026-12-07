@@ -1,4 +1,7 @@
 export const ACCOUNT_STORAGE_KEY = 'halo-lite-writer-account'
+import { slugify as haloSlugify } from 'transliteration'
+
+export type PostSlugGenerationStrategy = 'generateByTitle' | 'timestamp' | 'shortUUID' | 'UUID'
 
 /** 当前登录账号标识（站点|用户名小写），用于按账号隔离本地数据。 */
 export function currentAccountOwner(): string {
@@ -58,6 +61,20 @@ export function slugify(title: string, fallback: string): string {
     .replace(/-+/g, '-')
     .replace(/^-|-$/g, '')
   return slug || `post-${fallback.slice(0, 8)}`
+}
+
+export function generatePostSlug(
+  title: string,
+  strategy: PostSlugGenerationStrategy,
+  fallback: string,
+): string {
+  if (strategy === 'timestamp') return Date.now().toString()
+  if (strategy === 'UUID') return createId()
+  if (strategy === 'shortUUID') {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+    return Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => alphabet[byte % alphabet.length]).join('')
+  }
+  return haloSlugify(title, { trim: true }) || slugify(title, fallback)
 }
 
 export function formatDate(timestamp?: number | string): string {

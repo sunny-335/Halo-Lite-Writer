@@ -174,6 +174,8 @@ export type EditorCommand =
   | 'superscript' | 'subscript'
   | 'addRowBefore' | 'addRowAfter' | 'deleteRow'
   | 'addColumnBefore' | 'addColumnAfter' | 'deleteColumn' | 'deleteTable'
+  | 'mergeCells' | 'splitCell' | 'toggleHeaderRow' | 'toggleHeaderColumn' | 'toggleHeaderCell'
+  | 'search'
 
 export interface EditorToolbarState {
   heading: number

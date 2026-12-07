@@ -52,10 +52,34 @@ input {
 }
 
 button:focus-visible,
-a:focus-visible,
-input:focus-visible {
-  outline: 2px solid #52525b;
+a:focus-visible {
+  outline: 2px solid #a1a1aa;
   outline-offset: 2px;
+}
+
+input:focus-visible {
+  outline: 1px solid #e4e4e7;
+  outline-offset: 3px;
+}
+
+input.outline-none:focus-visible {
+  outline: none;
+}
+
+.writer-editor .ProseMirror .ProseMirror-selectednode {
+  outline: 2px solid #3b82f6;
+  outline-offset: 3px;
+  border-radius: 12px;
+}
+
+.writer-search-match {
+  border-radius: 2px;
+  background: #fef08a;
+}
+
+.writer-search-match-active {
+  background: #fbbf24;
+  color: #18181b;
 }
 
 .safe-bottom {

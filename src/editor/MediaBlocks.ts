@@ -2,6 +2,7 @@ import { Node } from '@tiptap/core'
 import { VueNodeViewRenderer } from '@tiptap/vue-3'
 import MediaBlockNode from './MediaBlockNode.vue'
 import GalleryBlockNode from './GalleryBlockNode.vue'
+import { mediaFrameStyle } from './mediaStyles'
 
 export interface MediaBlockStorage {
   openLibrary: (position: number) => void
@@ -23,6 +24,22 @@ function sharedAttributes() {
         ?? '',
     },
     height: { default: 480 },
+    autoplay: {
+      default: false,
+      parseHTML: (element: HTMLElement) => element.querySelector('audio, video')?.hasAttribute('autoplay') ?? false,
+    },
+    loop: {
+      default: false,
+      parseHTML: (element: HTMLElement) => element.querySelector('audio, video')?.hasAttribute('loop') ?? false,
+    },
+    align: {
+      default: 'center',
+      parseHTML: (element: HTMLElement) => element.getAttribute('data-align') ?? 'center',
+    },
+    size: {
+      default: 'large',
+      parseHTML: (element: HTMLElement) => element.getAttribute('data-size') ?? 'large',
+    },
   }
 }
 
@@ -39,11 +56,19 @@ export const AudioBlock = Node.create<Record<string, never>, MediaBlockStorage>(
   addAttributes: sharedAttributes,
   parseHTML: () => [{ tag: 'figure[data-type="audio-block"]' }, { tag: 'audio[src]' }],
   renderHTML({ node }) {
-    const { src, title } = node.attrs
+    const { src, title, autoplay, loop, align, size } = node.attrs
     if (!src) return ['figure', { 'data-type': 'audio-block' }]
-    const children: unknown[] = [['audio', { src, controls: 'true', preload: 'metadata' }]]
+    const audioAttrs: Record<string, string> = { src, controls: 'true', preload: 'metadata' }
+    if (autoplay) audioAttrs.autoplay = 'true'
+    if (loop) audioAttrs.loop = 'true'
+    const children: unknown[] = [['audio', audioAttrs]]
     if (title) children.push(['figcaption', {}, title])
-    return ['figure', { 'data-type': 'audio-block' }, ...children]
+    return ['figure', {
+      'data-type': 'audio-block',
+      'data-align': align || 'center',
+      'data-size': size || 'large',
+      style: mediaFrameStyle(size, align),
+    }, ...children]
   },
   addNodeView: () => VueNodeViewRenderer(MediaBlockNode),
   addStorage: mediaStorage,
@@ -55,14 +80,34 @@ export const VideoBlock = Node.create<Record<string, never>, MediaBlockStorage>(
   atom: true,
   draggable: true,
   selectable: true,
-  addAttributes: sharedAttributes,
+  addAttributes() {
+    return {
+      ...sharedAttributes(),
+      controls: {
+        default: true,
+        parseHTML: (element: HTMLElement) => {
+          const video = element.querySelector('video')
+          return video ? video.hasAttribute('controls') : true
+        },
+      },
+    }
+  },
   parseHTML: () => [{ tag: 'figure[data-type="video-block"]' }, { tag: 'video[src]' }],
   renderHTML({ node }) {
-    const { src, title } = node.attrs
+    const { src, title, autoplay, loop, align, size, controls } = node.attrs
     if (!src) return ['figure', { 'data-type': 'video-block' }]
-    const children: unknown[] = [['video', { src, controls: 'true', preload: 'metadata', style: 'width:100%;border-radius:12px' }]]
+    const videoAttrs: Record<string, string> = { src, preload: 'metadata', style: 'width:100%;border-radius:12px' }
+    if (controls !== false) videoAttrs.controls = 'true'
+    if (autoplay) videoAttrs.autoplay = 'true'
+    if (loop) videoAttrs.loop = 'true'
+    const children: unknown[] = [['video', videoAttrs]]
     if (title) children.push(['figcaption', {}, title])
-    return ['figure', { 'data-type': 'video-block' }, ...children]
+    return ['figure', {
+      'data-type': 'video-block',
+      'data-align': align || 'center',
+      'data-size': size || 'large',
+      style: mediaFrameStyle(size, align),
+    }, ...children]
   },
   addNodeView: () => VueNodeViewRenderer(MediaBlockNode),
   addStorage: mediaStorage,
@@ -124,7 +169,8 @@ export const GalleryBlock = Node.create<Record<string, never>, GalleryBlockStora
   name: 'galleryBlock',
   group: 'block',
   atom: true,
-  draggable: true,
+  // 关闭 ProseMirror 节点拖拽，避免与图片集内部的 SortableJS 拖拽排序冲突。
+  draggable: false,
   selectable: true,
 
   addAttributes() {
@@ -192,8 +238,8 @@ export const GalleryBlock = Node.create<Record<string, never>, GalleryBlockStora
           ...group.map((image) => [
             'div',
             {
-              style: `flex: ${layout === 'square' ? '1' : String(image.aspectRatio || 0)} 1 0%;${layout === 'square' ? 'aspect-ratio: 1/1;' : ''}`,
-              'data-aspect-ratio': String(image.aspectRatio || 0),
+              style: `flex: ${layout === 'square' ? '1' : String(image.aspectRatio || 1)} 1 0%;${layout === 'square' ? 'aspect-ratio: 1/1;' : ''}`,
+              'data-aspect-ratio': String(image.aspectRatio || 1),
             },
             ['img', {
               src: image.src,

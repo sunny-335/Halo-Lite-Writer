@@ -9,7 +9,8 @@ import type {
   HaloTaxonomy,
   ListedPost,
 } from '../types'
-import { normalizeSiteUrl, slugify, sleep } from './utils'
+import { generatePostSlug, normalizeSiteUrl, slugify, sleep } from './utils'
+import type { PostSlugGenerationStrategy } from './utils'
 
 export const API_BASE = '/halo-api'
 const MAX_RETRIES = 3
@@ -378,7 +379,7 @@ function postPayload(draft: Draft, remote?: HaloPost) {
       spec: {
         ...remote?.spec,
         title: draft.title.trim(),
-        slug: draft.slug || slugify(draft.title, draft.id),
+        slug: draft.slug,
         categories: draft.categories,
         tags: draft.tags,
         cover: draft.cover ?? remote?.spec.cover ?? '',
@@ -407,13 +408,22 @@ function unwrapPostResponse(response: HaloPost | { post: HaloPost }): HaloPost {
   return 'post' in response ? response.post : response
 }
 
+export async function generateHaloPostSlug(draft: Draft, settings: HaloSettings): Promise<string> {
+  const globalInfo = await haloRequest<{ postSlugGenerationStrategy?: PostSlugGenerationStrategy }>(
+    '/actuator/globalinfo',
+    settings,
+  )
+  const strategy = globalInfo.postSlugGenerationStrategy ?? 'generateByTitle'
+  return generatePostSlug(draft.title, strategy, draft.id)
+}
+
 export async function saveDraftToHalo(
   draft: Draft,
   settings: HaloSettings,
   publish: boolean,
 ): Promise<{ permalink?: string; published: boolean }> {
   if (!draft.title.trim()) throw new HaloApiError('请先填写文章标题')
-  draft.slug = draft.slug || slugify(draft.title, draft.id)
+  draft.slug = draft.slug.trim() || await generateHaloPostSlug(draft, settings)
   let savedPost: HaloPost
 
   if (draft.lastSyncedAt) {
@@ -589,7 +599,7 @@ export async function fetchStoragePolicies(settings: HaloSettings): Promise<Halo
 
 export async function fetchAttachments(
   settings: HaloSettings,
-  options: { page?: number; size?: number; keyword?: string; imagesOnly?: boolean } = {},
+  options: { page?: number; size?: number; keyword?: string; accepts?: string } = {},
 ): Promise<HaloListResult<HaloAttachment>> {
   const query = new URLSearchParams({
     page: String(options.page ?? 1),
@@ -597,7 +607,7 @@ export async function fetchAttachments(
   })
   query.append('sort', 'metadata.creationTimestamp,desc')
   if (options.keyword?.trim()) query.set('keyword', options.keyword.trim())
-  if (options.imagesOnly) query.append('accepts', 'image/*')
+  if (options.accepts) query.append('accepts', options.accepts)
   return haloRequest(`/apis/api.console.halo.run/v1alpha1/attachments?${query}`, settings)
 }
 

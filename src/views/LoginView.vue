@@ -38,7 +38,7 @@
         </div>
       </form>
 
-      <p class="mt-6 text-center text-[10px] tracking-wide text-zinc-300">Halo Lite Writer · v1.0.0</p>
+      <p class="mt-6 text-center text-[10px] tracking-wide text-zinc-300">Halo Lite Writer · 暖心向阳335</p>
     </div>
   </div>
 </template>

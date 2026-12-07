@@ -6,6 +6,9 @@
         <p class="mt-0.5 text-[11px] text-zinc-400">{{ store.drafts.length }} 篇本地文章 · 回收站 {{ store.deletedDrafts.length }} 篇</p>
       </div>
       <div class="flex items-center gap-2">
+        <button v-if="tab === 'local' && settings.isConfigured" type="button" class="icon-button" aria-label="同步草稿" title="推送本地草稿到 Halo，并拉取其它设备的草稿" :disabled="syncing" @click="syncAll">
+          <RefreshCw :size="18" :class="{ 'animate-spin': syncing }" />
+        </button>
         <button v-if="tab === 'remote'" type="button" class="icon-button" aria-label="刷新 Halo 文章" :disabled="remoteLoading" @click="loadRemotePosts">
           <RefreshCw :size="18" :class="{ 'animate-spin': remoteLoading }" />
         </button>
@@ -334,6 +337,23 @@ async function openRemote(): Promise<void> {
   if (!remotePosts.value.length) await loadRemotePosts()
 }
 
+const syncing = ref(false)
+
+async function syncAll(): Promise<void> {
+  if (syncing.value) return
+  syncing.value = true
+  const loading = showLoadingToast({ message: '正在同步草稿…', forbidClick: true, duration: 0 })
+  try {
+    const summary = await store.syncAll()
+    showSuccessToast(summary)
+  } catch (error) {
+    showFailToast(error instanceof Error ? error.message : '同步失败')
+  } finally {
+    loading.close()
+    syncing.value = false
+  }
+}
+
 async function loadRemotePosts(): Promise<void> {
   if (!settings.isConfigured || remoteLoading.value) return
   remoteLoading.value = true
@@ -417,6 +437,12 @@ async function editRemote(item: ListedPost): Promise<void> {
 onMounted(async () => {
   await store.initialize()
   await store.refreshList()
+  // 打开草稿箱时自动同步 Halo 上的草稿改动（按文章名或别名匹配）。
+  if (settings.isConfigured) {
+    void store.pullRemoteDrafts().then(({ added, updated }) => {
+      if (added || updated) showToast(`已从 Halo 同步：新增 ${added} 篇，更新 ${updated} 篇`)
+    }).catch(() => undefined)
+  }
 })
 </script>
 

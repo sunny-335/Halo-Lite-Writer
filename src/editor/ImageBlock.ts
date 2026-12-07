@@ -1,6 +1,7 @@
 import { Node } from '@tiptap/core'
 import { VueNodeViewRenderer } from '@tiptap/vue-3'
 import ImageBlockNode from './ImageBlockNode.vue'
+import { mediaFrameStyle } from './mediaStyles'
 
 export interface ImageBlockStorage {
   openLibrary: (position: number) => void
@@ -31,6 +32,10 @@ export const ImageBlock = Node.create<Record<string, never>, ImageBlockStorage>(
         default: '',
         parseHTML: (element) => element.querySelector('figcaption')?.textContent ?? '',
       },
+      size: {
+        default: 'large',
+        parseHTML: (element) => element.getAttribute('data-size') ?? 'large',
+      },
     }
   },
 
@@ -42,7 +47,7 @@ export const ImageBlock = Node.create<Record<string, never>, ImageBlockStorage>(
   },
 
   renderHTML({ node }) {
-    const { src, alt, href, caption } = node.attrs
+    const { src, alt, href, caption, size } = node.attrs
     if (!src) return ['figure', { 'data-type': 'image-block' }]
     const image: [string, Record<string, string>] = ['img', { src, alt: alt || '', loading: 'lazy' }]
     const body: unknown = href
@@ -50,7 +55,11 @@ export const ImageBlock = Node.create<Record<string, never>, ImageBlockStorage>(
       : image
     const children: unknown[] = [body]
     if (caption) children.push(['figcaption', {}, caption])
-    return ['figure', { 'data-type': 'image-block' }, ...children]
+    return ['figure', {
+      'data-type': 'image-block',
+      'data-size': size || 'large',
+      style: mediaFrameStyle(size, 'center'),
+    }, ...children]
   },
 
   addNodeView() {

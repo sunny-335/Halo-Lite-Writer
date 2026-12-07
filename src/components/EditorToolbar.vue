@@ -1,5 +1,5 @@
 <template>
-  <div class="relative shrink-0 border-t border-zinc-200/80 bg-white/95 pb-2 backdrop-blur-xl">
+  <div class="relative shrink-0 border-t border-zinc-200/80 bg-white/95 pb-1 backdrop-blur-xl">
     <div v-if="uploading" class="absolute inset-x-0 top-0 h-0.5 overflow-hidden bg-zinc-100" role="progressbar" :aria-valuenow="uploadProgress" aria-valuemin="0" aria-valuemax="100">
       <div class="h-full bg-zinc-800 transition-[width]" :style="{ width: `${uploadProgress}%` }" />
     </div>
@@ -7,7 +7,7 @@
       <van-loading size="14" /> 正在上传 {{ uploadProgress }}%
     </div>
 
-    <div class="no-scrollbar mx-auto flex h-[58px] max-w-4xl items-center gap-0 overflow-x-auto px-2 md:h-auto md:flex-wrap md:overflow-visible md:py-1.5">
+    <div class="no-scrollbar mx-auto flex h-[52px] max-w-4xl items-center gap-0 overflow-x-auto px-2 md:h-auto md:flex-wrap md:overflow-visible md:py-1">
       <button type="button" class="toolbar-button" aria-label="撤回" title="撤回" :disabled="!state.canUndo" @mousedown.prevent @click="emit('command', 'undo')"><Undo2 :size="19" /></button>
       <button type="button" class="toolbar-button" aria-label="重做" title="重做" :disabled="!state.canRedo" @mousedown.prevent @click="emit('command', 'redo')"><Redo2 :size="19" /></button>
       <span class="toolbar-divider" />
@@ -23,7 +23,7 @@
       <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.italic }" aria-label="倾斜" :aria-pressed="state.italic" title="倾斜" @mousedown.prevent @click="emit('command', 'italic')"><Italic :size="19" stroke-width="2.1" /></button>
       <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.underline }" aria-label="下划线" :aria-pressed="state.underline" title="下划线" @mousedown.prevent @click="emit('command', 'underline')"><Underline :size="19" stroke-width="2.1" /></button>
       <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.strike }" aria-label="删除线" :aria-pressed="state.strike" title="删除线" @mousedown.prevent @click="emit('command', 'strike')"><Strikethrough :size="19" stroke-width="2.1" /></button>
-      <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.highlight }" aria-label="高亮" :aria-pressed="state.highlight" title="高亮" @mousedown.prevent @click="emit('command', 'highlight')"><Highlighter :size="19" /></button>
+      <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.highlight }" aria-label="高亮颜色" title="高亮颜色" @mousedown.prevent @click="showHighlights = true"><Highlighter :size="19" /></button>
       <span class="toolbar-divider" />
 
       <button type="button" class="toolbar-button" aria-label="字体颜色" title="字体颜色" @mousedown.prevent @click="showColors = true">
@@ -42,6 +42,7 @@
       </button>
       <span class="toolbar-divider" />
 
+      <button type="button" class="toolbar-button" aria-label="查找替换" title="查找替换（Ctrl+F）" @mousedown.prevent @click="emit('command', 'search')"><Search :size="19" /></button>
       <button type="button" class="toolbar-button" aria-label="清除格式" title="清除格式" @mousedown.prevent @click="emit('command', 'clear')"><RemoveFormatting :size="19" /></button>
       <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.formatPainter }" aria-label="格式刷" :aria-pressed="state.formatPainter" title="格式刷：复制当前格式后选中目标文字" @mousedown.prevent @click="emit('command', 'formatPainter')"><Paintbrush :size="19" /></button>
       <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.link }" aria-label="链接" :aria-pressed="state.link" title="链接" @mousedown.prevent @click="emit('command', 'link')"><Link2 :size="19" /></button>
@@ -53,7 +54,7 @@
       </button>
       <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.quote }" aria-label="引用块" :aria-pressed="state.quote" title="引用块" @mousedown.prevent @click="emit('command', 'quote')"><TextQuote :size="19" /></button>
       <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.codeBlock }" aria-label="代码块" :aria-pressed="state.codeBlock" title="代码块" @mousedown.prevent @click="emit('command', 'codeBlock')"><SquareCode :size="19" /></button>
-      <button type="button" class="toolbar-button toolbar-menu" :class="{ 'toolbar-active': state.alignLeft || state.alignCenter || state.alignRight || state.alignJustify }" aria-label="对齐方式" title="对齐方式" @mousedown.prevent @click="showAlignments = true">
+      <button type="button" class="toolbar-button toolbar-menu" aria-label="对齐方式" title="对齐方式" @mousedown.prevent @click="showAlignments = true">
         <component :is="alignmentIcon" :size="19" />
         <ChevronDown :size="11" class="text-zinc-400" />
       </button>
@@ -78,23 +79,36 @@
 
     <van-popup v-model:show="showColors" position="bottom" round teleport="body">
       <div class="p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
-        <div class="mb-4 flex items-center justify-between">
-          <h2 class="text-base font-semibold">字体颜色</h2>
-          <button type="button" class="flex h-9 items-center rounded-lg border border-zinc-200 px-3 text-xs text-zinc-500" @mousedown.prevent @click="chooseColor('')">恢复默认</button>
+        <h2 class="mb-4 text-base font-semibold">字体颜色</h2>
+        <ColorPalette :model-value="state.color" @select="chooseColor" />
+      </div>
+    </van-popup>
+
+    <van-popup v-model:show="showHighlights" position="bottom" round teleport="body">
+      <div class="p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        <h2 class="mb-4 text-base font-semibold">高亮颜色</h2>
+        <ColorPalette mode="highlight" @select="chooseHighlight" />
+      </div>
+    </van-popup>
+
+    <van-popup v-model:show="showTableInsert" position="bottom" round teleport="body">
+      <div class="p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        <h2 class="mb-4 text-base font-semibold">插入表格</h2>
+        <div class="grid grid-cols-2 gap-3">
+          <label class="text-xs text-zinc-500">行数（1-20）
+            <input v-model.number="tableRows" type="number" min="1" max="20" class="mt-1 h-10 w-full rounded-lg border border-zinc-200 px-3 text-sm outline-none focus:border-zinc-400" />
+          </label>
+          <label class="text-xs text-zinc-500">列数（1-10）
+            <input v-model.number="tableCols" type="number" min="1" max="10" class="mt-1 h-10 w-full rounded-lg border border-zinc-200 px-3 text-sm outline-none focus:border-zinc-400" />
+          </label>
         </div>
-        <div class="grid grid-cols-6 gap-2 sm:grid-cols-8">
-          <button
-            v-for="color in colors"
-            :key="color"
-            type="button"
-            class="h-10 rounded-xl border-2 transition hover:scale-105"
-            :class="state.color === color ? 'border-zinc-900' : 'border-zinc-200'"
-            :style="{ backgroundColor: color }"
-            :aria-label="`颜色 ${color}`"
-            @mousedown.prevent
-            @click="chooseColor(color)"
-          />
+        <label class="mt-3 flex items-center gap-2 text-sm text-zinc-600">
+          <input v-model="tableHeader" type="checkbox" class="h-4 w-4 accent-zinc-900" /> 包含表头行
+        </label>
+        <div class="mt-3 flex flex-wrap gap-1.5">
+          <button v-for="preset in ['2x2', '3x3', '4x4', '5x3']" :key="preset" type="button" class="h-8 rounded-lg border border-zinc-200 px-3 text-xs text-zinc-500 hover:bg-zinc-50" @click="applyTablePreset(preset)">{{ preset }}</button>
         </div>
+        <button type="button" class="mt-4 h-11 w-full rounded-xl bg-zinc-900 text-sm font-medium text-white" @click="insertTable">插入表格</button>
       </div>
     </van-popup>
   </div>
@@ -106,9 +120,10 @@ import type { ActionSheetAction } from 'vant'
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, ChevronDown, Clapperboard, Heading,
   Highlighter, ImagePlus, Italic, Link2, List, Minus, Paintbrush, Palette, Redo2,
-  RemoveFormatting, Rows3, SquareCode, Strikethrough, Subscript, Superscript, Table2,
+  RemoveFormatting, Rows3, Search, SquareCode, Strikethrough, Subscript, Superscript, Table2,
   TextQuote, Type, Underline, Undo2,
 } from 'lucide-vue-next'
+import ColorPalette from './ColorPalette.vue'
 import type { EditorCommand, EditorToolbarState } from '../types'
 
 type WriterAction = ActionSheetAction & { value: string | number }
@@ -125,6 +140,8 @@ const emit = defineEmits<{
   'font-size': [size: string]
   'line-height': [value: string]
   color: [value: string]
+  'highlight-color': [value: string]
+  'table-insert': [options: { rows: number; cols: number; header: boolean }]
 }>()
 
 const showHeadings = ref(false)
@@ -135,8 +152,12 @@ const showLineHeights = ref(false)
 const showMedia = ref(false)
 const showTableActions = ref(false)
 const showColors = ref(false)
+const showHighlights = ref(false)
+const showTableInsert = ref(false)
+const tableRows = ref(3)
+const tableCols = ref(3)
+const tableHeader = ref(true)
 
-const colors = ['#18181b', '#71717a', '#dc2626', '#ea580c', '#d97706', '#16a34a', '#0d9488', '#2563eb', '#4f46e5', '#9333ea', '#db2777', '#fafafa']
 const fontSizes = ['12px', '14px', '16px', '18px', '20px', '24px', '28px', '32px']
 const lineHeights = ['1', '1.15', '1.5', '1.75', '2', '2.5']
 
@@ -175,7 +196,7 @@ const fontSizeActions = computed<WriterAction[]>(() => [
 ])
 
 const lineHeightActions = computed<WriterAction[]>(() => [
-  ...lineHeights.map((value) => ({ name: `行高 ${value}`, value, className: props.state.lineHeight === value ? 'is-active' : '' })),
+  ...lineHeights.map((value) => ({ name: value, value, className: props.state.lineHeight === value ? 'is-active' : '' })),
   { name: '默认行高', value: '' },
 ])
 
@@ -194,6 +215,10 @@ const tableActions: WriterAction[] = [
   { name: '在左侧插入列', value: 'addColumnBefore' },
   { name: '在右侧插入列', value: 'addColumnAfter' },
   { name: '删除当前列', value: 'deleteColumn' },
+  { name: '合并单元格', value: 'mergeCells' },
+  { name: '拆分单元格', value: 'splitCell' },
+  { name: '切换表头行', value: 'toggleHeaderRow' },
+  { name: '切换表头列', value: 'toggleHeaderColumn' },
   { name: '删除表格', value: 'deleteTable', color: '#dc2626' },
 ]
 
@@ -223,7 +248,20 @@ function onMediaSelect(action: ActionSheetAction): void {
 
 function onTable(): void {
   if (props.state.table) showTableActions.value = true
-  else emit('command', 'table')
+  else showTableInsert.value = true
+}
+
+function applyTablePreset(preset: string): void {
+  const [rows, cols] = preset.split('x').map(Number)
+  tableRows.value = rows
+  tableCols.value = cols
+}
+
+function insertTable(): void {
+  const rows = Math.min(20, Math.max(1, Number(tableRows.value) || 3))
+  const cols = Math.min(10, Math.max(1, Number(tableCols.value) || 3))
+  emit('table-insert', { rows, cols, header: tableHeader.value })
+  showTableInsert.value = false
 }
 
 function onTableAction(action: ActionSheetAction): void {
@@ -233,6 +271,11 @@ function onTableAction(action: ActionSheetAction): void {
 function chooseColor(color: string): void {
   emit('color', color)
   showColors.value = false
+}
+
+function chooseHighlight(color: string): void {
+  emit('highlight-color', color)
+  showHighlights.value = false
 }
 </script>
 

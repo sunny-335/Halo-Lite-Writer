@@ -21,7 +21,7 @@
           <div class="mt-2 h-3 w-2/3 animate-pulse rounded bg-zinc-100" />
         </div>
       </div>
-      <van-empty v-else-if="cards.length === 0" image-size="88" :description="imagesOnly ? '附件库中还没有图片' : '附件库中还没有文件'" />
+      <van-empty v-else-if="cards.length === 0" image-size="88" :description="emptyDescription" />
       <template v-else>
         <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           <article
@@ -109,8 +109,9 @@ interface AttachmentCard {
 
 const props = withDefaults(defineProps<{
   selectable?: boolean
-  imagesOnly?: boolean
-}>(), { selectable: false, imagesOnly: false })
+  /** 限定可选媒体类型：图片 / 视频 / 音频；不传则显示全部附件 */
+  mediaKind?: 'image' | 'video' | 'audio'
+}>(), { selectable: false, mediaKind: undefined })
 
 const emit = defineEmits<{ select: [attachment: HaloAttachment, url: string] }>()
 const settings = useSettingsStore()
@@ -127,16 +128,38 @@ const preview = ref<HaloAttachment | null>(null)
 const previewVideo = ref<HTMLVideoElement>()
 let page = 1
 
+function stopPreviewPlayback(): void {
+  const video = previewVideo.value
+  if (!video) return
+  video.pause()
+  // 只 pause 标签页仍可能显示“正在播放声音”，必须卸载媒体源。
+  video.removeAttribute('src')
+  video.load()
+}
+
 function closePreview(): void {
-  previewVideo.value?.pause()
+  stopPreviewPlayback()
   showPreview.value = false
 }
 
 watch(showPreview, (visible) => {
-  if (!visible) previewVideo.value?.pause()
+  if (!visible) stopPreviewPlayback()
 })
 
-const accept = computed(() => (props.imagesOnly ? 'image/*' : undefined))
+const accept = computed(() => {
+  if (props.mediaKind === 'image') return 'image/*,.heic,.heif'
+  if (props.mediaKind === 'video') return 'video/*'
+  if (props.mediaKind === 'audio') return 'audio/*'
+  return undefined
+})
+
+const acceptsParam = computed(() => (props.mediaKind ? `${props.mediaKind}/*` : undefined))
+const emptyDescription = computed(() => {
+  if (props.mediaKind === 'image') return '附件库中还没有图片'
+  if (props.mediaKind === 'video') return '附件库中还没有视频'
+  if (props.mediaKind === 'audio') return '附件库中还没有音频'
+  return '附件库中还没有文件'
+})
 
 function absoluteUrl(url?: string): string {
   if (!url) return ''
@@ -156,11 +179,26 @@ function nameOf(attachment: HaloAttachment): string {
 }
 
 function isImage(attachment: HaloAttachment): boolean {
-  return attachment.spec.mediaType?.startsWith('image/') ?? false
+  if (attachment.spec.mediaType?.startsWith('image/')) return true
+  // 部分对象存储不会回传 HEIF/HEIC 的 mediaType，用扩展名兜底。
+  return /\.(heic|heif|avif|png|jpe?g|gif|webp|bmp|svg)$/i.test(nameOf(attachment))
 }
 
 function isVideo(attachment: HaloAttachment): boolean {
-  return attachment.spec.mediaType?.startsWith('video/') ?? false
+  if (attachment.spec.mediaType?.startsWith('video/')) return true
+  return /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(nameOf(attachment))
+}
+
+function isAudio(attachment: HaloAttachment): boolean {
+  if (attachment.spec.mediaType?.startsWith('audio/')) return true
+  return /\.(mp3|wav|ogg|m4a|flac|aac)$/i.test(nameOf(attachment))
+}
+
+function matchesKind(attachment: HaloAttachment): boolean {
+  if (!props.mediaKind) return true
+  if (props.mediaKind === 'image') return isImage(attachment)
+  if (props.mediaKind === 'video') return isVideo(attachment)
+  return isAudio(attachment)
 }
 
 function formatSize(size?: number): string {
@@ -170,7 +208,7 @@ function formatSize(size?: number): string {
   return `${(size / 1024 / 1024).toFixed(1)} MB`
 }
 
-const cards = computed<AttachmentCard[]>(() => attachments.value.map((raw) => ({
+const cards = computed<AttachmentCard[]>(() => attachments.value.filter(matchesKind).map((raw) => ({
   raw,
   name: nameOf(raw),
   url: urlOf(raw),
@@ -189,7 +227,7 @@ async function reload(): Promise<void> {
   loading.value = true
   page = 1
   try {
-    const result = await fetchAttachments(settings.config, { page: 1, size: 24, keyword: keyword.value, imagesOnly: props.imagesOnly })
+    const result = await fetchAttachments(settings.config, { page: 1, size: 48, keyword: keyword.value, accepts: acceptsParam.value })
     if (current !== queryId) return
     attachments.value = result.items ?? []
     hasNext.value = Boolean(result.hasNext)
@@ -206,7 +244,7 @@ async function loadMore(): Promise<void> {
   const nextPage = page + 1
   loadingMore.value = true
   try {
-    const result = await fetchAttachments(settings.config, { page: nextPage, size: 24, keyword: keyword.value, imagesOnly: props.imagesOnly })
+    const result = await fetchAttachments(settings.config, { page: nextPage, size: 48, keyword: keyword.value, accepts: acceptsParam.value })
     if (current !== queryId) return
     page = nextPage
     attachments.value.push(...(result.items ?? []))

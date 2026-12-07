@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Draft, HaloPost, HaloSettings } from '../types'
 import { haloRequest, saveDraftToHalo } from './halo'
 import { DEFAULT_SHORTCUTS } from './shortcuts'
+import { generatePostSlug } from './utils'
 
 const settings: HaloSettings = {
   siteUrl: 'https://blog.example.com',
@@ -29,6 +30,7 @@ describe('Halo API integration', () => {
       status: { permalink: '/archives/test' },
     }
     const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ postSlugGenerationStrategy: 'generateByTitle' }))
       .mockResolvedValueOnce(jsonResponse(post))
       .mockResolvedValueOnce(jsonResponse({ ...post, spec: { ...post.spec, publish: true } }))
     vi.stubGlobal('fetch', fetchMock)
@@ -56,11 +58,12 @@ describe('Halo API integration', () => {
     }
     const result = await saveDraftToHalo(draft, settings, true)
 
-    expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(fetchMock.mock.calls[0][0]).toBe('/halo-api/apis/api.console.halo.run/v1alpha1/posts')
-    expect(fetchMock.mock.calls[0][1].method).toBe('POST')
-    expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer pat_test')
-    const payload = JSON.parse(fetchMock.mock.calls[0][1].body)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(fetchMock.mock.calls[0][0]).toBe('/halo-api/actuator/globalinfo')
+    expect(fetchMock.mock.calls[1][0]).toBe('/halo-api/apis/api.console.halo.run/v1alpha1/posts')
+    expect(fetchMock.mock.calls[1][1].method).toBe('POST')
+    expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe('Bearer pat_test')
+    const payload = JSON.parse(fetchMock.mock.calls[1][1].body)
     expect(payload.content).toEqual({ raw: '<p>正文</p>', content: '<p>正文</p>', rawType: 'HTML' })
     expect(payload.post.spec).toMatchObject({
       cover: 'https://cdn.example.com/cover.png',
@@ -70,9 +73,17 @@ describe('Halo API integration', () => {
       priority: 2,
       excerpt: { autoGenerate: false, raw: '自定义摘要' },
     })
-    expect(fetchMock.mock.calls[1][0]).toBe('/halo-api/apis/api.console.halo.run/v1alpha1/posts/writer-test/publish')
-    expect(fetchMock.mock.calls[1][1].method).toBe('PUT')
+    expect(fetchMock.mock.calls[2][0]).toBe('/halo-api/apis/api.console.halo.run/v1alpha1/posts/writer-test/publish')
+    expect(fetchMock.mock.calls[2][1].method).toBe('PUT')
     expect(result).toEqual({ permalink: '/archives/test', published: true })
+  })
+
+  it('generates slugs with the same strategies as Halo', () => {
+    expect(generatePostSlug('Hello Halo', 'generateByTitle', 'fallback')).toBe('hello-halo')
+    expect(generatePostSlug('测试文章', 'generateByTitle', 'fallback')).toBe('ce-shi-wen-zhang')
+    expect(generatePostSlug('任意标题', 'timestamp', 'fallback')).toMatch(/^\d{13}$/)
+    expect(generatePostSlug('任意标题', 'shortUUID', 'fallback')).toMatch(/^[A-Za-z0-9]{8}$/)
+    expect(generatePostSlug('任意标题', 'UUID', 'fallback')).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
   })
 
   it('does not retry authentication failures', async () => {

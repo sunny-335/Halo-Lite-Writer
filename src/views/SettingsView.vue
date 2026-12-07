@@ -63,6 +63,13 @@
         </section>
 
         <section class="settings-card">
+          <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div><h2 class="text-sm font-semibold">安装为应用</h2><p class="mt-1 text-xs leading-5 text-zinc-400">安装后可从桌面或主屏幕独立打开，支持电脑与移动设备。</p></div>
+            <InstallAppButton button-class="secondary-button shrink-0" />
+          </div>
+        </section>
+
+        <section class="settings-card">
           <div class="mb-5 flex items-start gap-3">
             <span class="settings-icon"><Keyboard :size="19" /></span>
             <div class="min-w-0 flex-1"><h2 class="text-sm font-semibold">编辑器快捷键</h2><p class="mt-1 text-xs leading-5 text-zinc-400">点击输入框后按下新组合键，Delete 可清除。快捷键在编辑器内生效。</p></div>
@@ -84,7 +91,7 @@
           <div class="info-card"><HardDrive :size="18" /><div><h2>离线优先</h2><p>有内容的草稿与最近 20 个快照保存在当前浏览器。</p></div></div>
           <div class="info-card"><ShieldCheck :size="18" /><div><h2>加密令牌</h2><p>令牌使用由密码派生的密钥加密，明文不写入本地存储。</p></div></div>
         </section>
-        <p class="pt-2 text-center text-[10px] tracking-wide text-zinc-300">Halo Lite Writer · v1.0.0</p>
+        <p class="pt-2 text-center text-[10px] tracking-wide text-zinc-300">Halo Lite Writer · 暖心向阳335</p>
       </form>
     </div>
 
@@ -103,6 +110,7 @@ import { DEFAULT_SHORTCUTS, SHORTCUT_DEFINITIONS, shortcutFromEvent } from '../l
 import { useAuthStore } from '../stores/auth'
 import { useSettingsStore } from '../stores/settings'
 import PatDialog from '../components/PatDialog.vue'
+import InstallAppButton from '../components/InstallAppButton.vue'
 
 const router = useRouter()
 const settings = useSettingsStore()

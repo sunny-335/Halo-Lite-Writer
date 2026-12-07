@@ -1,6 +1,6 @@
 <template>
   <NodeViewWrapper as="figure" class="image-block" :class="{ 'image-block-empty': !node.attrs.src }">
-    <div v-if="node.attrs.src" class="overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50">
+    <div v-if="node.attrs.src" class="overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50" :style="frameStyle">
       <div class="relative">
         <img :src="node.attrs.src" :alt="node.attrs.alt || ''" class="max-h-[70vh] w-full object-contain" />
         <div v-if="uploading" class="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-white/85 text-xs text-zinc-600 backdrop-blur-sm">
@@ -35,6 +35,19 @@
           <button type="button" class="image-action" @click.stop="openLibrary">附件库</button>
           <button type="button" class="image-action text-red-500" @click.stop="deleteNode">删除</button>
         </div>
+        <div class="flex items-center gap-2 text-[11px] text-zinc-500">
+          <span>尺寸</span>
+          <div class="flex overflow-hidden rounded-lg border border-zinc-200">
+            <button
+              v-for="option in sizeOptions"
+              :key="option.value"
+              type="button"
+              class="h-7 px-3 text-[11px] transition"
+              :class="(node.attrs.size || 'large') === option.value ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-500 hover:bg-zinc-50'"
+              @click.stop="setSize(option.value)"
+            >{{ option.label }}</button>
+          </div>
+        </div>
       </div>
     </div>
     <div v-else class="rounded-xl border border-dashed border-zinc-300 bg-zinc-50 px-5 py-8 text-center" contenteditable="false">
@@ -57,18 +70,29 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { NodeViewWrapper, nodeViewProps } from '@tiptap/vue-3'
 import { showFailToast } from 'vant'
 import { ImageIcon, Images, Upload } from 'lucide-vue-next'
 import { pickFiles } from '../lib/picker'
 import { uploadAttachment } from '../lib/uploader'
 import { useSettingsStore } from '../stores/settings'
+import { mediaFrameStyle } from './mediaStyles'
 
 const props = defineProps(nodeViewProps)
 const settings = useSettingsStore()
 const uploading = ref(false)
 const progress = ref(0)
+const frameStyle = computed(() => mediaFrameStyle(props.node.attrs.size, 'center'))
+const sizeOptions = [
+  { value: 'large', label: '大' },
+  { value: 'medium', label: '中' },
+  { value: 'small', label: '小' },
+]
+
+function setSize(size: string): void {
+  props.updateAttributes({ size })
+}
 
 function updateAttr(key: 'alt' | 'href' | 'caption', event: Event): void {
   props.updateAttributes({ [key]: (event.target as HTMLInputElement).value })
@@ -88,7 +112,7 @@ async function upload(): Promise<void> {
     showFailToast('请先在设置中配置 Halo 连接')
     return
   }
-  const [file] = await pickFiles('image/*')
+  const [file] = await pickFiles('image/*,.heic,.heif')
   if (!file) return
   uploading.value = true
   progress.value = 0
@@ -110,7 +134,7 @@ async function upload(): Promise<void> {
 }
 
 .image-block.ProseMirror-selectednode {
-  outline: 2px solid #71717a;
+  outline: 2px solid #3b82f6;
   outline-offset: 3px;
   border-radius: 12px;
 }

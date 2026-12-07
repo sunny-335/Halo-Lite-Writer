@@ -45,8 +45,10 @@ const router = createRouter({
   ],
 })
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   const auth = useAuthStore()
+  // 刷新后先从 IndexedDB 恢复会话，避免每次进入都要求重新输入密码。
+  if (!auth.loggedIn) await auth.restore()
   if (to.meta.public) {
     return auth.loggedIn ? { name: 'editor' } : true
   }

@@ -9,7 +9,8 @@ import {
   randomSalt,
 } from '../lib/crypto'
 import { fetchStoredPat, saveStoredPat, verifyHaloPassword, verifyPatToken } from '../lib/halo'
-import { ACCOUNT_STORAGE_KEY, normalizeSiteUrl } from '../lib/utils'
+import { clearSessionKeys, loadSessionKey, saveSessionKey } from '../lib/sessionKeys'
+import { ACCOUNT_STORAGE_KEY, currentAccountOwner, normalizeSiteUrl } from '../lib/utils'
 import { useSettingsStore } from './settings'
 
 const ACCOUNT_KEY = ACCOUNT_STORAGE_KEY
@@ -19,6 +20,7 @@ interface AccountRecord {
   siteUrl: string
   username: string
   salt: string
+  fingerprint?: string
 }
 
 interface EncryptedRecord {
@@ -127,11 +129,18 @@ export const useAuthStore = defineStore('auth', () => {
 
       sessionKey = await deriveKey(input.password, salt)
       lookupFingerprint = fingerprint
-      writeAccount({ siteUrl: normalized, username: name, salt })
+      writeAccount({ siteUrl: normalized, username: name, salt, fingerprint })
       siteUrl.value = normalized
       username.value = name
       token.value = resolved
       loggedIn.value = true
+
+      // 不可导出密钥写入 IndexedDB，刷新页面后可直接恢复会话，无需再次输入密码。
+      try {
+        await saveSessionKey(currentAccountOwner(), sessionKey)
+      } catch {
+        // 存储失败时退化为每次刷新重新登录
+      }
 
       useSettingsStore().setSession(normalized, resolved)
 
@@ -172,12 +181,45 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  let restored = false
+
+  /** 刷新后自动恢复登录：密钥不可导出，只能在本机用于加解密。 */
+  async function restore(): Promise<void> {
+    if (loggedIn.value || restored) return
+    restored = true
+    const account = readAccount()
+    if (!account) return
+    const owner = currentAccountOwner()
+    if (!owner) return
+    const key = await loadSessionKey(owner)
+    if (!key) return
+    sessionKey = key
+    lookupFingerprint = account.fingerprint ?? null
+    siteUrl.value = account.siteUrl
+    username.value = account.username
+    loggedIn.value = true
+    let resolved = ''
+    const local = readEncryptedPat()
+    if (local) {
+      try {
+        resolved = await decryptText(local, key)
+      } catch {
+        resolved = ''
+      }
+    }
+    token.value = resolved
+    useSettingsStore().setSession(account.siteUrl, resolved)
+  }
+
   function logout(): void {
     sessionKey = null
     lookupFingerprint = null
     token.value = ''
     loggedIn.value = false
     useSettingsStore().clearSession()
+    void clearSessionKeys()
+    const account = readAccount()
+    if (account) writeAccount({ siteUrl: account.siteUrl, username: account.username, salt: account.salt })
     // 清理 PWA 图片缓存，避免下一账号看到上一账号的私有附件图。
     if (typeof caches !== 'undefined') void caches.delete('halo-writer-images').catch(() => undefined)
   }
@@ -198,6 +240,7 @@ export const useAuthStore = defineStore('auth', () => {
     needsToken,
     busy,
     login,
+    restore,
     saveToken,
     logout,
     clearToken,

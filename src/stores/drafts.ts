@@ -4,7 +4,7 @@ import { showFailToast, showLoadingToast, showSuccessToast } from 'vant'
 import type { Draft, DraftSnapshot, HaloPost, PendingAction, PostSettingsValue } from '../types'
 import { db, deleteDraftRecord, listDeletedDrafts, listDrafts, listSnapshots, saveDraftRecord } from '../db'
 import { createId, currentAccountOwner, hasDraftContent } from '../lib/utils'
-import { saveDraftToHalo } from '../lib/halo'
+import { saveDraftToHalo, fetchPostContent, fetchRemotePosts, unwrapListedPost } from '../lib/halo'
 import { useSettingsStore } from './settings'
 
 function clone<T>(value: T): T {
@@ -28,6 +28,11 @@ function hasMeaningfulDraft(draft: Draft): boolean {
   )
 }
 
+function visibleToCurrentAccount(draft: Draft): boolean {
+  const owner = currentAccountOwner()
+  return !draft.owner || draft.owner === owner
+}
+
 export const useDraftStore = defineStore('drafts', () => {
   const drafts = ref<Draft[]>([])
   const deletedDrafts = ref<Draft[]>([])
@@ -37,10 +42,8 @@ export const useDraftStore = defineStore('drafts', () => {
 
   async function refreshList(): Promise<void> {
     // 本地草稿按账号隔离，换号登录后看不到上一账号的内容。
-    const owner = currentAccountOwner()
-    const visible = (draft: Draft) => !draft.owner || draft.owner === owner
-    drafts.value = (await listDrafts()).filter(visible)
-    deletedDrafts.value = (await listDeletedDrafts()).filter(visible)
+    drafts.value = (await listDrafts()).filter(visibleToCurrentAccount)
+    deletedDrafts.value = (await listDeletedDrafts()).filter(visibleToCurrentAccount)
   }
 
   function reset(): void {
@@ -288,12 +291,15 @@ export const useDraftStore = defineStore('drafts', () => {
     }
   }
 
-  async function importRemotePost(post: HaloPost, html: string): Promise<Draft> {
-    const existing = await db.drafts.where('postName').equals(post.metadata.name).first()
+  async function importRemotePost(post: HaloPost, html: string, activate = true): Promise<Draft> {
+    const existing = await db.drafts
+      .filter((draft) => draft.postName === post.metadata.name && visibleToCurrentAccount(draft))
+      .first()
     const now = Date.now()
     const draft: Draft = {
       id: existing?.id ?? createId(),
       postName: post.metadata.name,
+      owner: existing?.owner || currentAccountOwner() || undefined,
       title: post.spec.title,
       slug: post.spec.slug,
       html,
@@ -316,9 +322,106 @@ export const useDraftStore = defineStore('drafts', () => {
       scrollTop: 0,
     }
     await saveDraftRecord(draft)
-    currentDraft.value = clone(draft)
+    if (activate) currentDraft.value = clone(draft)
     replaceInList(draft)
     return draft
+  }
+
+  /**
+   * 拉取 Halo 上的草稿：本地没有的自动导入；本地已存在（按文章名或别名匹配）
+   * 且本地没有未同步修改时，用 Halo 上的最新内容更新，实现“在 Halo 改完回来自动同步”。
+   */
+  async function pullRemoteDrafts(): Promise<{ added: number; updated: number }> {
+    const settings = useSettingsStore()
+    if (!settings.isConfigured) return { added: 0, updated: 0 }
+    const remote = await fetchRemotePosts(settings.config)
+    let added = 0
+    let updated = 0
+    for (const item of remote) {
+      let post: HaloPost
+      try {
+        post = unwrapListedPost(item)
+      } catch {
+        continue
+      }
+      // 已发布文章不自动导入，仍可在文章列表手动打开
+      if (post.spec.publish) continue
+      const byName = await db.drafts
+        .filter((draft) => draft.postName === post.metadata.name && visibleToCurrentAccount(draft))
+        .first()
+      const local = byName ?? await db.drafts
+        .filter((draft) => !draft.deletedAt && visibleToCurrentAccount(draft) && Boolean(draft.slug) && draft.slug === post.spec.slug)
+        .first()
+      if (local?.deletedAt) continue
+      // 只有已与 Halo 一致的本地草稿允许被远端覆盖，同步失败也可能包含未上传的修改。
+      if (local && local.syncStatus !== 'saved') continue
+      const html = await fetchPostContent(post.metadata.name, settings.config)
+      if (!local) {
+        await importRemotePost(post, html, false)
+        added += 1
+        continue
+      }
+      const categories = [...(post.spec.categories ?? [])]
+      const tags = [...(post.spec.tags ?? [])]
+      const unchanged = local.html === html
+        && local.title === post.spec.title
+        && local.slug === post.spec.slug
+        && local.postName === post.metadata.name
+        && JSON.stringify(local.categories) === JSON.stringify(categories)
+        && JSON.stringify(local.tags) === JSON.stringify(tags)
+        && (local.cover ?? '') === (post.spec.cover ?? '')
+        && (local.pinned ?? false) === (post.spec.pinned ?? false)
+        && (local.allowComment ?? true) === (post.spec.allowComment ?? true)
+        && (local.visible ?? 'PUBLIC') === (post.spec.visible ?? 'PUBLIC')
+        && (local.priority ?? 0) === (post.spec.priority ?? 0)
+        && (local.publishTime ?? '') === (post.spec.publishTime ?? '')
+        && (local.excerptAutoGenerate ?? true) === (post.spec.excerpt?.autoGenerate ?? true)
+        && (local.excerpt ?? '') === (post.spec.excerpt?.raw ?? '')
+      if (unchanged) continue
+      const merged: Draft = {
+        ...clone(local),
+        postName: post.metadata.name,
+        title: post.spec.title,
+        slug: post.spec.slug,
+        html,
+        categories,
+        tags,
+        cover: post.spec.cover ?? '',
+        pinned: post.spec.pinned ?? false,
+        allowComment: post.spec.allowComment ?? true,
+        visible: post.spec.visible ?? 'PUBLIC',
+        priority: post.spec.priority ?? 0,
+        publishTime: post.spec.publishTime ?? '',
+        excerptAutoGenerate: post.spec.excerpt?.autoGenerate ?? true,
+        excerpt: post.spec.excerpt?.raw ?? '',
+        updatedAt: Date.now(),
+        lastSyncedAt: Date.now(),
+        syncStatus: 'saved',
+        pendingAction: undefined,
+        lastSyncError: undefined,
+        remotePermalink: post.status?.permalink ?? local.remotePermalink,
+      }
+      await saveDraftRecord(merged, false)
+      replaceInList(merged)
+      if (currentDraft.value?.id === merged.id) Object.assign(currentDraft.value, clone(merged))
+      updated += 1
+    }
+    await refreshList()
+    return { added, updated }
+  }
+
+  /** 草稿箱一键同步：先推送本地未同步草稿，再拉取远端草稿与更新。 */
+  async function syncAll(): Promise<string> {
+    await initialize()
+    await persistCurrent()
+    let pushed = 0
+    for (const draft of [...drafts.value]) {
+      if (!hasMeaningfulDraft(draft)) continue
+      if (['saved', 'published', 'syncing'].includes(draft.syncStatus)) continue
+      if (await syncDraft(draft.id, false, false)) pushed += 1
+    }
+    const { added, updated } = await pullRemoteDrafts()
+    return `已推送 ${pushed} 篇 · 新增 ${added} 篇 · 更新 ${updated} 篇`
   }
 
   return {
@@ -344,5 +447,7 @@ export const useDraftStore = defineStore('drafts', () => {
     syncDraft,
     retryFailed,
     importRemotePost,
+    pullRemoteDrafts,
+    syncAll,
   }
 })
