@@ -9,8 +9,19 @@ export interface MediaBlockStorage {
 
 function sharedAttributes() {
   return {
-    src: { default: null },
-    title: { default: '' },
+    src: {
+      default: null,
+      // 保存后的 HTML 中 src 在子级 audio/video 上，根 figure 没有，必须向下读取。
+      parseHTML: (element: HTMLElement) => element.getAttribute('src')
+        ?? element.querySelector('audio, video')?.getAttribute('src')
+        ?? null,
+    },
+    title: {
+      default: '',
+      parseHTML: (element: HTMLElement) => element.getAttribute('title')
+        ?? element.querySelector('figcaption')?.textContent
+        ?? '',
+    },
     height: { default: 480 },
   }
 }
@@ -65,8 +76,18 @@ export const EmbedBlock = Node.create({
   selectable: true,
   addAttributes() {
     return {
-      src: { default: '' },
-      height: { default: 480 },
+      src: {
+        default: '',
+        parseHTML: (element: HTMLElement) => element.getAttribute('src')
+          ?? element.querySelector('iframe')?.getAttribute('src')
+          ?? '',
+      },
+      height: {
+        default: 480,
+        parseHTML: (element: HTMLElement) => Number(element.getAttribute('height'))
+          || Number(element.querySelector('iframe')?.getAttribute('height'))
+          || 480,
+      },
     }
   },
   parseHTML: () => [{ tag: 'figure[data-type="embed-block"]' }],

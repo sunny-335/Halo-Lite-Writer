@@ -1,3 +1,18 @@
+export const ACCOUNT_STORAGE_KEY = 'halo-lite-writer-account'
+
+/** 当前登录账号标识（站点|用户名小写），用于按账号隔离本地数据。 */
+export function currentAccountOwner(): string {
+  try {
+    const raw = localStorage.getItem(ACCOUNT_STORAGE_KEY)
+    if (!raw) return ''
+    const parsed = JSON.parse(raw) as { siteUrl?: string; username?: string }
+    if (!parsed.siteUrl || !parsed.username) return ''
+    return `${parsed.siteUrl}|${parsed.username.trim().toLocaleLowerCase()}`
+  } catch {
+    return ''
+  }
+}
+
 export function createId(): string {
   if (typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID()

@@ -55,9 +55,21 @@ export async function decryptText(payload: Pick<EncryptedPayload, 'iv' | 'data'>
 }
 
 export async function accountFingerprint(siteUrl: string, username: string, password: string): Promise<string> {
-  const material = `halo-lite-writer|pat-v1|${siteUrl}|${username.trim().toLocaleLowerCase()}|${password}`
-  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(material))
-  return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, '0')).join('')
+  const account = `${siteUrl}|${username.trim().toLocaleLowerCase()}`
+  // 指纹就是服务器记录的查找键，必须和加密密钥一样抗暴力破解，
+  // 否则数据库泄露后可以用它快速离线猜密码，再解密 PAT。
+  const material = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits'])
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: encoder.encode(`halo-lite-writer|pat-v1|${account}`),
+      iterations: PBKDF2_ITERATIONS,
+      hash: 'SHA-256',
+    },
+    material,
+    256,
+  )
+  return Array.from(new Uint8Array(bits)).map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 export function maskToken(token: string): string {

@@ -101,16 +101,21 @@ function readJson(req) {
   return new Promise((resolveBody, rejectBody) => {
     const chunks = []
     let size = 0
+    let rejected = false
     req.on('data', (chunk) => {
+      if (rejected) return
       size += chunk.length
       if (size > MAX_BODY) {
+        // 不再 destroy 请求，否则 413 响应还没发出去连接就被断开。
+        rejected = true
+        chunks.length = 0
         rejectBody(httpError(413, '请求体过大'))
-        req.destroy()
         return
       }
       chunks.push(chunk)
     })
     req.on('end', () => {
+      if (rejected) return
       const text = Buffer.concat(chunks).toString('utf8')
       if (!text) {
         resolveBody({})
@@ -158,6 +163,10 @@ async function handlePatApi(req, res, segments) {
 
   if (req.method === 'PUT') {
     const body = await readJson(req)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      sendJson(res, 400, { error: '请求体必须是 JSON 对象' })
+      return
+    }
     const username = requireString(body.username, 128, 'username')
     const salt = requireString(body.salt, 64, 'salt')
     const iv = requireString(body.iv, 64, 'iv')
@@ -198,6 +207,13 @@ function serveStatic(req, res, pathname) {
   let filePath = candidate
   let stat = existsSync(filePath) ? statSync(filePath) : null
   if (!stat || stat.isDirectory()) {
+    // 只有页面导航才回退到 index.html，缺失的 JS/图片必须返回 404，
+    // 否则浏览器会拿到 HTML 却按 JS/图片解析，产生 MIME 错误。
+    const isPageRequest = !extname(decoded) || (req.headers.accept ?? '').includes('text/html')
+    if (!isPageRequest) {
+      sendText(res, 404, 'Not Found')
+      return
+    }
     filePath = join(distDir, 'index.html')
     stat = existsSync(filePath) ? statSync(filePath) : null
   }
@@ -217,13 +233,23 @@ function serveStatic(req, res, pathname) {
     res.end()
     return
   }
-  createReadStream(filePath).pipe(res)
+  const stream = createReadStream(filePath)
+  stream.on('error', () => {
+    if (!res.headersSent) sendText(res, 500, 'Internal Server Error')
+    else res.destroy()
+  })
+  stream.pipe(res)
 }
 
 const server = createServer((req, res) => {
-  const pathname = new URL(req.url ?? '/', 'http://localhost').pathname
   Promise.resolve()
     .then(() => {
+      let pathname
+      try {
+        pathname = new URL(req.url ?? '/', 'http://localhost').pathname
+      } catch {
+        throw httpError(400, '非法的请求路径')
+      }
       if (pathname === '/healthz') {
         sendText(res, 200, 'ok\n')
         return

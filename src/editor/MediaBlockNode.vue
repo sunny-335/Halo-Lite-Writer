@@ -61,7 +61,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { NodeViewWrapper, nodeViewProps } from '@tiptap/vue-3'
 import { showFailToast } from 'vant'
 import { Music, Images, Upload, Video } from 'lucide-vue-next'
@@ -74,6 +74,11 @@ const settings = useSettingsStore()
 const uploading = ref(false)
 const progress = ref(0)
 const draftUrl = ref(String(props.node.attrs.src ?? ''))
+
+// 撤销/重做或外部更新节点 src 时，同步嵌入地址输入框。
+watch(() => props.node.attrs.src, (value) => {
+  draftUrl.value = String(value ?? '')
+})
 
 const isEmbed = computed(() => props.node.type.name === 'embedBlock')
 const isAudio = computed(() => props.node.type.name === 'audioBlock')
@@ -90,7 +95,8 @@ function openLibrary(): void {
   else props.editor.storage.videoBlock.openLibrary(position)
 }
 
-function applyEmbed(): void {  const value = draftUrl.value.trim()
+function applyEmbed(): void {
+  const value = draftUrl.value.trim()
   if (!/^https?:\/\//i.test(value)) {
     showFailToast('请输入以 http:// 或 https:// 开头的地址')
     return

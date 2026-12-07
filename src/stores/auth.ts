@@ -9,10 +9,10 @@ import {
   randomSalt,
 } from '../lib/crypto'
 import { fetchStoredPat, saveStoredPat, verifyHaloPassword, verifyPatToken } from '../lib/halo'
-import { normalizeSiteUrl } from '../lib/utils'
+import { ACCOUNT_STORAGE_KEY, normalizeSiteUrl } from '../lib/utils'
 import { useSettingsStore } from './settings'
 
-const ACCOUNT_KEY = 'halo-lite-writer-account'
+const ACCOUNT_KEY = ACCOUNT_STORAGE_KEY
 const PAT_KEY = 'halo-lite-writer-pat'
 
 interface AccountRecord {
@@ -134,6 +134,10 @@ export const useAuthStore = defineStore('auth', () => {
       loggedIn.value = true
 
       useSettingsStore().setSession(normalized, resolved)
+
+      // 账号切换后重置草稿视图，避免看到上一账号的本地草稿。
+      const { useDraftStore } = await import('./drafts')
+      useDraftStore().reset()
     } finally {
       busy.value = false
     }
@@ -174,11 +178,13 @@ export const useAuthStore = defineStore('auth', () => {
     token.value = ''
     loggedIn.value = false
     useSettingsStore().clearSession()
+    // 清理 PWA 图片缓存，避免下一账号看到上一账号的私有附件图。
+    if (typeof caches !== 'undefined') void caches.delete('halo-writer-images').catch(() => undefined)
   }
 
   function clearToken(): void {
     token.value = ''
-    lookupFingerprint = null
+    // 只清除本机密文，登录态与查找指纹保留，否则随后重新保存 PAT 会失败。
     localStorage.removeItem(PAT_KEY)
     useSettingsStore().clearSession()
   }

@@ -74,9 +74,11 @@ async function request<T>(
   options: RequestOptions = {},
 ): Promise<T> {
   const method = options.method ?? 'GET'
+  // POST 不是幂等操作，网络错误或 5xx 时自动重试可能重复创建文章、分类。
+  const maxAttempts = method === 'POST' ? 1 : MAX_RETRIES + 1
   let lastError: Error | null = null
 
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
       const response = await fetch(`${API_BASE}${path}`, {
         method,
@@ -98,14 +100,14 @@ async function request<T>(
 
       const error = new HaloApiError(responseMessage(body, response.status), response.status)
       const retryable = [408, 425, 429].includes(response.status) || response.status >= 500
-      if (!retryable || attempt === MAX_RETRIES) throw error
+      if (!retryable || attempt === maxAttempts - 1) throw error
       lastError = error
     } catch (error) {
       if (error instanceof HaloApiError && error.status > 0 && error.status < 500 && ![408, 425, 429].includes(error.status)) {
         throw error
       }
       lastError = error instanceof Error ? error : new Error('网络连接失败')
-      if (attempt === MAX_RETRIES) break
+      if (attempt === maxAttempts - 1) break
     }
     await sleep(400 * 2 ** attempt)
   }
@@ -121,6 +123,23 @@ export async function haloRequest<T>(
 ): Promise<T> {
   assertConnection(settings)
   return request<T>(path, patAuthorization(settings.token), options)
+}
+
+interface HaloCurrentUser {
+  metadata?: { name?: string }
+  user?: { metadata?: { name?: string } }
+}
+
+/** 返回当前 Halo 会话对应的用户名；未登录返回 null，已登录但结构未知返回空字符串。 */
+async function sessionUsername(): Promise<string | null> {
+  const probe = await fetch(`${API_BASE}/apis/uc.api.halo.run/v1alpha1/users/-`, {
+    credentials: 'same-origin',
+    headers: XHR_HEADERS,
+  })
+  if (probe.status === 401) return null
+  if (!probe.ok) throw new HaloApiError(`Halo 登录状态校验失败（${probe.status}）`, probe.status)
+  const body = await probe.json().catch(() => null) as HaloCurrentUser | null
+  return body?.metadata?.name ?? body?.user?.metadata?.name ?? ''
 }
 
 /**
@@ -146,7 +165,17 @@ export async function verifyHaloPassword(username: string, password: string): Pr
   }
   const html = await page.text()
   if (!/name="_csrf"/.test(html)) {
-    throw new HaloApiError('Halo 登录页缺少 CSRF 令牌，请确认 /halo-api 指向的是 Halo 根路径')
+    // 浏览器里已有 Halo 会话时，Halo 会把 /login 302 到 /console，
+    // 该路径由前端 SPA 接管，返回的是 index.html，自然没有 CSRF。
+    // 此时会话本身已经证明了身份，直接复用，避免死循环。
+    const existing = await sessionUsername()
+    if (existing !== null) {
+      if (existing && existing !== name) {
+        throw new HaloApiError(`当前浏览器已登录 Halo 账号「${existing}」，请先退出该账号或清除本站 Cookie 后再登录 ${name}`)
+      }
+      return
+    }
+    throw new HaloApiError('Halo 登录页未返回 CSRF 令牌（可能被重定向到了前端页面），请检查 /halo-api 反向代理是否指向 Halo 根路径')
   }
   if (/name="captcha"/i.test(html)) {
     throw new HaloApiError('站点启用了登录验证码，无法自动校验密码；请先在 Halo 关闭验证码后重试')
@@ -175,15 +204,12 @@ export async function verifyHaloPassword(username: string, password: string): Pr
     body: body.toString(),
   })
 
-  const probe = await fetch(`${API_BASE}/apis/uc.api.halo.run/v1alpha1/users/-`, {
-    credentials: 'same-origin',
-    headers: XHR_HEADERS,
-  })
-  if (probe.status === 401) {
+  const sessionName = await sessionUsername()
+  if (sessionName === null) {
     throw new HaloApiError('用户名或密码错误，或站点开启了二次验证', 401)
   }
-  if (!probe.ok) {
-    throw new HaloApiError(`Halo 登录失败（${probe.status}）`, probe.status)
+  if (sessionName && sessionName !== name) {
+    throw new HaloApiError(`登录后 Halo 返回的账号是「${sessionName}」，与输入的 ${name} 不一致`)
   }
 
   await fetch(`${API_BASE}/logout`, {
@@ -203,14 +229,26 @@ export async function testConnection(settings: HaloSettings): Promise<void> {
   await haloRequest('/apis/uc.api.halo.run/v1alpha1/users/-', settings)
 }
 
+async function fetchAllPages<T>(path: string, settings: HaloSettings): Promise<T[]> {
+  const items: T[] = []
+  // 最多 20 页（2000 条），避免异常分页元数据导致死循环。
+  for (let page = 0; page < 20; page += 1) {
+    const query = new URLSearchParams({ page: String(page), size: '100' })
+    const separator = path.includes('?') ? '&' : '?'
+    const result = await haloRequest<HaloListResult<T>>(`${path}${separator}${query}`, settings)
+    const batch = result.items ?? []
+    items.push(...batch)
+    if (!result.hasNext || batch.length === 0) break
+  }
+  return items
+}
+
 export async function fetchRemotePosts(settings: HaloSettings): Promise<ListedPost[]> {
-  const query = new URLSearchParams({ page: '0', size: '100' })
-  query.append('sort', 'metadata.creationTimestamp,desc')
-  const result = await haloRequest<HaloListResult<ListedPost>>(
-    `/apis/api.console.halo.run/v1alpha1/posts?${query}`,
+  const items = await fetchAllPages<ListedPost>(
+    '/apis/api.console.halo.run/v1alpha1/posts?sort=metadata.creationTimestamp,desc',
     settings,
   )
-  return (result.items ?? []).filter((item) => {
+  return items.filter((item) => {
     try {
       return !unwrapListedPost(item).spec.deleted
     } catch {
@@ -237,10 +275,11 @@ export async function unpublishRemotePost(name: string, settings: HaloSettings):
 
 export async function deleteRemotePost(name: string, settings: HaloSettings): Promise<void> {
   try {
+    // 优先走 Halo 的回收站接口，避免 DELETE 直接物理删除文章。
     await haloRequest(
-      `/apis/api.console.halo.run/v1alpha1/posts/${encodeURIComponent(name)}`,
+      `/apis/api.console.halo.run/v1alpha1/posts/${encodeURIComponent(name)}/recycle`,
       settings,
-      { method: 'DELETE' },
+      { method: 'PUT' },
     )
   } catch (error) {
     if (!(error instanceof HaloApiError) || ![404, 405].includes(error.status)) throw error
@@ -321,7 +360,8 @@ export async function fetchPostContent(name: string, settings: HaloSettings): Pr
   document.querySelectorAll<HTMLElement>('[src], [href]').forEach((element) => {
     for (const attribute of ['src', 'href']) {
       const value = element.getAttribute(attribute)
-      if (value?.startsWith('/')) element.setAttribute(attribute, `${siteUrl}${value}`)
+      // 以 // 开头的是协议相对 URL（如 //cdn.example.com/a.png），不能拼站点域名。
+      if (value?.startsWith('/') && !value.startsWith('//')) element.setAttribute(attribute, `${siteUrl}${value}`)
     }
   })
   return document.body.innerHTML
@@ -424,10 +464,10 @@ export async function fetchTaxonomies(settings: HaloSettings): Promise<{
   tags: HaloTaxonomy[]
 }> {
   const [categories, tags] = await Promise.all([
-    haloRequest<HaloListResult<HaloTaxonomy>>('/apis/content.halo.run/v1alpha1/categories?size=100', settings),
-    haloRequest<HaloListResult<HaloTaxonomy>>('/apis/content.halo.run/v1alpha1/tags?size=100', settings),
+    fetchAllPages<HaloTaxonomy>('/apis/content.halo.run/v1alpha1/categories', settings),
+    fetchAllPages<HaloTaxonomy>('/apis/content.halo.run/v1alpha1/tags', settings),
   ])
-  return { categories: categories.items ?? [], tags: tags.items ?? [] }
+  return { categories, tags }
 }
 
 export type TaxonomyKind = 'category' | 'tag'

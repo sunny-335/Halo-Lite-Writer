@@ -24,6 +24,8 @@ export interface PostSettingsValue {
 export interface Draft {
   id: string
   postName: string
+  /** 草稿所属账号（站点|用户名），用于多账号隔离；早期版本草稿没有该字段。 */
+  owner?: string
   title: string
   slug: string
   html: string

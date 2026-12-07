@@ -190,9 +190,11 @@ async function create(): Promise<void> {
     return
   }
   creating.value = true
+  // 固定当前 tab，避免 await 期间切换分类/标签后写错列表。
+  const kind = tab.value
   try {
-    const created = await createTaxonomy(tab.value, name, settings.config)
-    if (tab.value === 'category') categories.value = [...categories.value, created]
+    const created = await createTaxonomy(kind, name, settings.config)
+    if (kind === 'category') categories.value = [...categories.value, created]
     else tags.value = [...tags.value, created]
     newName.value = ''
     showSuccessToast('创建成功')
@@ -223,29 +225,30 @@ function openEditor(item?: HaloTaxonomy): void {
 async function saveEditor(): Promise<void> {
   editorError.value = ''
   saving.value = true
+  const kind = tab.value
   try {
     if (editingName.value) {
-      const updated = await updateTaxonomy(tab.value, editingName.value, {
+      const updated = await updateTaxonomy(kind, editingName.value, {
         displayName: form.displayName,
         slug: form.slug,
         description: form.description,
         color: form.color,
         parent: form.parent || null,
       }, settings.config)
-      const list = tab.value === 'category' ? categories : tags
+      const list = kind === 'category' ? categories : tags
       const index = list.value.findIndex((item) => item.metadata.name === editingName.value)
       if (index >= 0) {
         list.value = list.value.map((item, current) => (current === index ? { ...item, ...updated } : item))
       }
       showSuccessToast('已保存')
     } else {
-      const created = await createTaxonomy(tab.value, form.displayName, settings.config, {
+      const created = await createTaxonomy(kind, form.displayName, settings.config, {
         slug: form.slug,
         description: form.description,
         color: form.color,
         parent: form.parent || undefined,
       })
-      if (tab.value === 'category') categories.value = [...categories.value, created]
+      if (kind === 'category') categories.value = [...categories.value, created]
       else tags.value = [...tags.value, created]
       showSuccessToast('创建成功')
     }
@@ -258,6 +261,7 @@ async function saveEditor(): Promise<void> {
 }
 
 async function remove(item: HaloTaxonomy): Promise<void> {
+  const kind = tab.value
   try {
     await showConfirmDialog({
       title: `删除${kindLabel.value}？`,
@@ -265,8 +269,8 @@ async function remove(item: HaloTaxonomy): Promise<void> {
       confirmButtonText: '删除',
       confirmButtonColor: '#dc2626',
     })
-    await deleteTaxonomy(tab.value, item.metadata.name, settings.config)
-    if (tab.value === 'category') categories.value = categories.value.filter((current) => current.metadata.name !== item.metadata.name)
+    await deleteTaxonomy(kind, item.metadata.name, settings.config)
+    if (kind === 'category') categories.value = categories.value.filter((current) => current.metadata.name !== item.metadata.name)
     else tags.value = tags.value.filter((current) => current.metadata.name !== item.metadata.name)
     showSuccessToast('已删除')
   } catch (error) {

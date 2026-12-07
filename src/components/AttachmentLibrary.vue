@@ -180,33 +180,41 @@ const cards = computed<AttachmentCard[]>(() => attachments.value.map((raw) => ({
   sizeLabel: formatSize(raw.spec.size),
 })))
 
+let queryId = 0
+
 async function reload(): Promise<void> {
-  if (!settings.isConfigured || loading.value) return
+  if (!settings.isConfigured) return
+  // 用序号丢弃过期响应，避免快速刷新/搜索时旧结果覆盖新结果。
+  const current = ++queryId
   loading.value = true
   page = 1
   try {
-    const result = await fetchAttachments(settings.config, { page, size: 24, keyword: keyword.value, imagesOnly: props.imagesOnly })
+    const result = await fetchAttachments(settings.config, { page: 1, size: 24, keyword: keyword.value, imagesOnly: props.imagesOnly })
+    if (current !== queryId) return
     attachments.value = result.items ?? []
     hasNext.value = Boolean(result.hasNext)
   } catch (error) {
-    showFailToast(error instanceof Error ? error.message : '附件加载失败')
+    if (current === queryId) showFailToast(error instanceof Error ? error.message : '附件加载失败')
   } finally {
-    loading.value = false
+    if (current === queryId) loading.value = false
   }
 }
 
 async function loadMore(): Promise<void> {
-  if (loadingMore.value || !hasNext.value) return
+  if (loadingMore.value || loading.value || !hasNext.value) return
+  const current = queryId
+  const nextPage = page + 1
   loadingMore.value = true
   try {
-    const result = await fetchAttachments(settings.config, { page: page + 1, size: 24, keyword: keyword.value, imagesOnly: props.imagesOnly })
-    page += 1
+    const result = await fetchAttachments(settings.config, { page: nextPage, size: 24, keyword: keyword.value, imagesOnly: props.imagesOnly })
+    if (current !== queryId) return
+    page = nextPage
     attachments.value.push(...(result.items ?? []))
     hasNext.value = Boolean(result.hasNext)
   } catch (error) {
-    showFailToast(error instanceof Error ? error.message : '附件加载失败')
+    if (current === queryId) showFailToast(error instanceof Error ? error.message : '附件加载失败')
   } finally {
-    loadingMore.value = false
+    if (current === queryId) loadingMore.value = false
   }
 }
 

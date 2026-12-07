@@ -253,6 +253,8 @@ function applySlash(item: SlashItem): void {
 
 function handleSlashKey(event: KeyboardEvent): boolean {
   if (!slash.open) return false
+  // 中文输入法组词期间的 Enter/方向键是选词，不应触发菜单操作。
+  if (event.isComposing || event.keyCode === 229) return false
   if (event.key === 'ArrowDown') {
     event.preventDefault()
     if (slashItems.value.length) slash.index = (slash.index + 1) % slashItems.value.length
@@ -401,6 +403,9 @@ function loadDraft(record: Draft): void {
 
 async function openFromRoute(): Promise<void> {
   try {
+    // 切换草稿前先把上一篇的待保存内容落盘，避免 800ms 防抖窗口内丢编辑。
+    window.clearTimeout(saveTimer)
+    await store.persistCurrent()
     const id = typeof route.query.id === 'string' ? route.query.id : undefined
     const record = await store.ensureDraft(id)
     if (route.query.id !== record.id) await router.replace({ name: 'editor', query: { id: record.id } })
@@ -492,14 +497,16 @@ function setLineHeight(value: string): void {
 }
 
 function setColor(value: string): void {
-  editor.value?.chain().focus().setColor(value || '').run()
+  if (!editor.value) return
+  if (value) editor.value.chain().focus().setColor(value).run()
+  else editor.value.chain().focus().unsetColor().run()
 }
 
 function applyPainterMarks(instance: Editor): void {
   const marks = painterMarks
   painterArmed = false
   toolbarState.formatPainter = false
-  if (!marks.length) return
+  // 源文字没有任何格式时也要清空目标格式，否则格式刷等于失效。
   instance.chain().focus().unsetAllMarks().run()
   for (const mark of marks) {
     instance.chain().focus().setMark(mark.type, mark.attrs).run()
@@ -692,6 +699,8 @@ async function onAttachmentFileChange(event: Event): Promise<void> {
   const files = Array.from(input.files ?? [])
   input.value = ''
   if (!files.length) return
+  // 记录上传起点，上传期间用户移动光标也不会插错位置。
+  let insertAt = editor.value?.state.selection.from ?? 0
   uploading.value = true
   try {
     for (const file of files) {
@@ -699,7 +708,8 @@ async function onAttachmentFileChange(event: Event): Promise<void> {
       showToast(`开始上传 ${file.name}`)
       try {
         const url = await uploadAttachment(file, settings.config, (value) => { uploadProgress.value = value })
-        editor.value?.chain().focus().insertContent({ type: 'text', text: file.name, marks: [{ type: 'link', attrs: { href: url, target: '_blank' } }] }).run()
+        editor.value?.chain().focus().insertContentAt(insertAt, { type: 'text', text: file.name, marks: [{ type: 'link', attrs: { href: url, target: '_blank' } }] }).run()
+        insertAt = editor.value?.state.selection.to ?? insertAt
         showSuccessToast(`${file.name} 已插入`)
       } catch (error) {
         showFailToast(error instanceof Error ? error.message : `${file.name} 上传失败`)

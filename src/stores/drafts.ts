@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { showFailToast, showLoadingToast, showSuccessToast } from 'vant'
 import type { Draft, DraftSnapshot, HaloPost, PendingAction, PostSettingsValue } from '../types'
 import { db, deleteDraftRecord, listDeletedDrafts, listDrafts, listSnapshots, saveDraftRecord } from '../db'
-import { createId, hasDraftContent } from '../lib/utils'
+import { createId, currentAccountOwner, hasDraftContent } from '../lib/utils'
 import { saveDraftToHalo } from '../lib/halo'
 import { useSettingsStore } from './settings'
 
@@ -36,8 +36,19 @@ export const useDraftStore = defineStore('drafts', () => {
   const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
 
   async function refreshList(): Promise<void> {
-    drafts.value = await listDrafts()
-    deletedDrafts.value = await listDeletedDrafts()
+    // 本地草稿按账号隔离，换号登录后看不到上一账号的内容。
+    const owner = currentAccountOwner()
+    const visible = (draft: Draft) => !draft.owner || draft.owner === owner
+    drafts.value = (await listDrafts()).filter(visible)
+    deletedDrafts.value = (await listDeletedDrafts()).filter(visible)
+  }
+
+  function reset(): void {
+    initialized.value = false
+    currentDraft.value = null
+    drafts.value = []
+    deletedDrafts.value = []
+    saveState.value = 'idle'
   }
 
   async function initialize(): Promise<void> {
@@ -68,6 +79,7 @@ export const useDraftStore = defineStore('drafts', () => {
     const draft: Draft = {
       id,
       postName: `writer-${id}`,
+      owner: currentAccountOwner() || undefined,
       title: '',
       slug: '',
       html: '',
@@ -95,6 +107,7 @@ export const useDraftStore = defineStore('drafts', () => {
   async function openDraft(id: string): Promise<Draft> {
     const draft = await db.drafts.get(id)
     if (!draft || draft.deletedAt) throw new Error('草稿不存在或已被删除')
+    if (draft.owner && draft.owner !== currentAccountOwner()) throw new Error('该草稿属于其它账号')
     currentDraft.value = clone(draft)
     saveState.value = 'saved'
     return draft
@@ -316,6 +329,7 @@ export const useDraftStore = defineStore('drafts', () => {
     saveState,
     initialize,
     refreshList,
+    reset,
     createDraft,
     openDraft,
     ensureDraft,
