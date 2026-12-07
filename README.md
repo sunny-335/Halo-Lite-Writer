@@ -50,7 +50,7 @@
 
 ```nginx
 location /halo-api/ {
-    proxy_pass https://exp.com;
+    proxy_pass https://exp.com/;
     proxy_set_header Host exp.com;
     proxy_ssl_server_name on;
     client_max_body_size 100m;
@@ -58,7 +58,16 @@ location /halo-api/ {
 }
 ```
 
-注意：上述 `proxy_pass` 末尾没有 `/`，会保留原始 `/halo-api/...` URI。若 `exp.com` 是直接提供 Halo API 的根站点、且上游没有处理 `/halo-api` 前缀，应使用 `proxy_pass https://exp.com/;` 去除该前缀。其他字段保持不变。
+**`proxy_pass` 末尾的 `/` 不能省略**（当 Halo 直接部署在域名根路径时）。`location /halo-api/` 会把请求前缀 `/halo-api/` 替换为 `proxy_pass` 中的 URI `/`，因此 `/halo-api/apis/...` 会被转发为 `https://exp.com/apis/...`。
+
+如果漏写末尾的 `/`，请求会变成 `https://exp.com/halo-api/apis/...`，Halo 找不到对应路由并返回 HTML 页面，登录时就会提示“Halo 接口返回了 HTML 页面”。只有当 Halo 本身确实部署在 `/halo-api` 子路径下时才保留原始前缀：
+
+```nginx
+# 仅当上游 Halo 也运行在 /halo-api 子路径时使用
+location /halo-api/ {
+    proxy_pass https://exp.com;
+}
+```
 
 推荐拓扑：`writer.example.com` 托管本应用，`writer.example.com/halo-api/*` 由外层网关转发到真实 Halo 地址。
 
@@ -95,7 +104,7 @@ server {
     ssl_certificate_key /etc/letsencrypt/live/writer.example.com/privkey.pem;
 
     location /halo-api/ {
-        proxy_pass https://exp.com;
+        proxy_pass https://exp.com/;
         proxy_set_header Host exp.com;
         proxy_ssl_server_name on;
         client_max_body_size 100m;
@@ -112,7 +121,7 @@ server {
 }
 ```
 
-如上游是直接提供 Halo API 的根站点，请按上一节说明决定是否给 `proxy_pass` 加末尾 `/`。
+`proxy_pass` 必须带末尾 `/` 以剥离 `/halo-api` 前缀，详见上一节说明。
 
 可用镜像标签：
 
@@ -223,7 +232,7 @@ server {
     index index.html;
 
     location /halo-api/ {
-        proxy_pass https://exp.com;
+        proxy_pass https://exp.com/;
         proxy_set_header Host exp.com;
         proxy_ssl_server_name on;
         client_max_body_size 100m;
@@ -264,7 +273,7 @@ proxy: {
 
 ## 首次使用
 
-1. 打开应用会自动进入 **登录** 页，填写 Halo 站点域名、用户名和密码。凭据只用于校验身份与加解密，不会保存在本机。
+1. 打开应用会自动进入 **登录** 页，填写 Halo 站点域名、用户名和密码。Halo 不支持 HTTP Basic Auth，因此登录通过 Halo 自身的表单登录（`POST /login` + CSRF）校验，密码只在这台设备内存中短暂使用，不会保存。
 2. 登录成功后，如果服务器尚未保存过令牌，会弹出不可跳过的 **PAT 配置** 弹窗；未配置令牌前无法进行任何操作。
 3. 在 Halo 控制台「个人中心 → 个人令牌」创建 PAT，授予文章、分类、标签、附件与存储策略的读写权限，粘贴到弹窗中保存。
 4. 令牌会先调用 Halo 接口校验，再使用 PBKDF2 派生的 AES-GCM 密钥加密，分别写入本机 `localStorage` 与 Halo 服务器上的 `ConfigMap`。
@@ -280,14 +289,18 @@ proxy: {
 - 不同用户拥有独立的 ConfigMap，互不覆盖；PAT 权限仍由 Halo 角色决定。
 - 服务器存储的是密文，只有持有账号密码的一方才可解密。若站点禁止创建 ConfigMap 或当前账号无权限，令牌只保存在本机，界面会提示同步失败。
 
-令牌的服务器端读写使用以下接口（Basic Auth 仅用于这两步与登录校验，其它业务请求全部使用 PAT）：
+令牌的服务器端读写使用以下接口。所有业务请求只带 PAT；登录表单会话仅用于读取加密令牌，写入令牌则使用刚配置的 PAT：
 
 ```text
-GET  /halo-api/apis/uc.api.halo.run/v1alpha1/users/-                 # 校验用户名密码
-GET  /halo-api/apis/core.halo.run/v1alpha1/configmaps/{name}         # 读取加密令牌
-POST /halo-api/apis/core.halo.run/v1alpha1/configmaps                # 首次保存
-PUT  /halo-api/apis/core.halo.run/v1alpha1/configmaps/{name}         # 更新令牌
+GET  /halo-api/login                                                # 读取登录页与 CSRF 令牌
+POST /halo-api/login                                                # 表单登录，校验用户名密码
+GET  /halo-api/apis/uc.api.halo.run/v1alpha1/users/-                # 确认会话有效
+GET  /halo-api/apis/core.halo.run/v1alpha1/configmaps/{name}         # 读取加密令牌（会话）
+POST /halo-api/apis/core.halo.run/v1alpha1/configmaps                # 首次保存（PAT）
+PUT  /halo-api/apis/core.halo.run/v1alpha1/configmaps/{name}         # 更新令牌（PAT）
 ```
+
+> 所有请求都会携带 `X-Requested-With: XMLHttpRequest`，让 Halo 在未认证时返回 401 JSON，而不是 302 跳转到它的登录页。
 
 ---
 
@@ -514,17 +527,25 @@ src/
 
 ## 常见问题
 
+**登录提示“Halo 接口返回了 HTML 页面”**
+
+99% 是 `proxy_pass` 末尾少了 `/`：请求被转发到 `https://exp.com/halo-api/apis/...`，Halo 找不到路由而返回站点页面。改成 `proxy_pass https://exp.com/;` 即可（Halo 部署在根路径时）。另一个原因是 `/halo-api` 被其它 `location` 抢先匹配，可用浏览器开发者工具确认该请求的实际响应状态与 `Location`。
+
+**登录提示“用户名或密码错误”**
+
+密码确实不正确，或站点开启了二次验证 / 登录验证码。本应用通过 Halo 表单登录校验密码，若站点启用了验证码（登录页出现 `captcha` 字段）将无法自动登录，需要先在 Halo 关闭验证码。
+
 **测试连接失败，或返回 HTML 而不是 JSON**
 
 `/halo-api/*` 没有被正确转发。检查外层反代是否生效、`proxy_pass` 是否按上游要求保留或去除 `/halo-api` 前缀，以及 HTTPS 证书和 `Host` 请求头。
 
 **返回 401 / 403**
 
-PAT 权限不足或已失效。确认账号具备文章、分类、标签、附件和存储策略权限。若登录本身失败（401），检查用户名、密码是否正确。
+PAT 权限不足或已失效。确认账号具备文章、分类、标签、附件和存储策略权限。
 
 **服务器同步令牌失败**
 
-加密令牌通过 `POST/PUT /apis/core.halo.run/v1alpha1/configmaps` 写入 Halo。若账号没有 ConfigMap 权限（非管理员或角色受限），写入会失败，此时令牌仍加密保存在本机，仅在当前浏览器可用；界面会提示同步失败但不影响写作。可在 Halo 角色中补充 ConfigMap 相关权限。
+写入时使用刚配置的 PAT 调用 `POST/PUT /apis/core.halo.run/v1alpha1/configmaps`。若 PAT 所属角色没有 ConfigMap 权限（非管理员或角色受限），写入会失败，此时令牌仍加密保存在本机，仅在当前浏览器可用；界面会提示同步失败但不影响写作。可在 Halo 角色中补充 ConfigMap 相关权限。
 
 **上传提示没有存储策略**
 

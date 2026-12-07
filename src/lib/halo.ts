@@ -13,6 +13,10 @@ import { normalizeSiteUrl, slugify, sleep } from './utils'
 
 export const API_BASE = '/halo-api'
 const MAX_RETRIES = 3
+const XHR_HEADERS = {
+  Accept: 'application/json',
+  'X-Requested-With': 'XMLHttpRequest',
+}
 
 export class HaloApiError extends Error {
   status: number
@@ -24,23 +28,15 @@ export class HaloApiError extends Error {
   }
 }
 
-function basicToken(username: string, password: string): string {
-  const bytes = new TextEncoder().encode(`${username}:${password}`)
-  let binary = ''
-  bytes.forEach((byte) => { binary += String.fromCharCode(byte) })
-  return btoa(binary)
-}
-
 export function patAuthorization(token: string): string {
   return `Bearer ${token.trim()}`
 }
 
-export function basicAuthorization(username: string, password: string): string {
-  return `Basic ${basicToken(username.trim(), password)}`
-}
-
 export function authHeaders(settings: HaloSettings): Record<string, string> {
-  return { Authorization: patAuthorization(settings.token) }
+  return {
+    Authorization: patAuthorization(settings.token),
+    'X-Requested-With': 'XMLHttpRequest',
+  }
 }
 
 export function assertConnection(settings: HaloSettings): void {
@@ -84,8 +80,9 @@ async function request<T>(
     try {
       const response = await fetch(`${API_BASE}${path}`, {
         method,
+        credentials: 'same-origin',
         headers: {
-          Accept: 'application/json',
+          ...XHR_HEADERS,
           Authorization: authorization,
           ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
@@ -94,7 +91,7 @@ async function request<T>(
       const body = await parseResponse(response)
       if (response.ok) {
         if (typeof body === 'string' && /^\s*</.test(body)) {
-          throw new HaloApiError('Halo 接口返回了 HTML 页面，请检查 /halo-api 反向代理配置', response.status)
+          throw new HaloApiError('Halo 接口返回了 HTML 页面，请检查 /halo-api 反向代理是否剥离了前缀', response.status)
         }
         return body as T
       }
@@ -126,18 +123,80 @@ export async function haloRequest<T>(
   return request<T>(path, patAuthorization(settings.token), options)
 }
 
-export async function haloBasicRequest<T>(
-  path: string,
-  username: string,
-  password: string,
-  options: RequestOptions = {},
-): Promise<T> {
-  if (!username.trim() || !password) throw new HaloApiError('请输入 Halo 用户名和密码')
-  return request<T>(path, basicAuthorization(username, password), options)
+export interface HaloSession {
+  request<T>(path: string, options?: RequestOptions): Promise<T>
 }
 
-export async function verifyBasicCredentials(username: string, password: string): Promise<void> {
-  await haloBasicRequest('/apis/uc.api.halo.run/v1alpha1/users/-', username, password)
+/**
+ * Halo 不支持 HTTP Basic Auth，密码校验只能通过它的表单登录（/login + CSRF）完成。
+ * 登录成功后返回一个使用会话 Cookie 的请求器，仅用于读取服务器上的加密令牌。
+ * 所有业务请求仍然只使用个人访问令牌（PAT）。
+ */
+export async function openHaloSession(username: string, password: string): Promise<HaloSession> {
+  const name = username.trim()
+  if (!name) throw new HaloApiError('请输入 Halo 用户名')
+  if (!password) throw new HaloApiError('请输入 Halo 密码')
+
+  let page: Response
+  try {
+    page = await fetch(`${API_BASE}/login`, {
+      credentials: 'same-origin',
+      headers: { Accept: 'text/html' },
+    })
+  } catch {
+    throw new HaloApiError('无法连接 Halo 登录页，请检查网络与 /halo-api 反向代理')
+  }
+  if (!page.ok) {
+    throw new HaloApiError(`Halo 登录页返回 ${page.status}，请确认 /halo-api 反向代理已去除前缀`, page.status)
+  }
+  const html = await page.text()
+  if (!/name="_csrf"/.test(html)) {
+    throw new HaloApiError('Halo 登录页缺少 CSRF 令牌，请确认 /halo-api 指向的是 Halo 根路径')
+  }
+  if (/name="captcha"/i.test(html)) {
+    throw new HaloApiError('站点启用了登录验证码，无法自动校验密码；请先在 Halo 关闭验证码后重试')
+  }
+  const csrf = /name="_csrf"[^>]*value="([^"]+)"/.exec(html)?.[1]
+    ?? /value="([^"]+)"[^>]*name="_csrf"/.exec(html)?.[1]
+  if (!csrf) throw new HaloApiError('未能读取 Halo 登录页的 CSRF 令牌')
+
+  const body = new URLSearchParams({ username: name, password, _csrf: csrf })
+  await fetch(`${API_BASE}/login`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    redirect: 'manual',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'text/html' },
+    body: body.toString(),
+  })
+
+  const probe = await fetch(`${API_BASE}/apis/uc.api.halo.run/v1alpha1/users/-`, {
+    credentials: 'same-origin',
+    headers: XHR_HEADERS,
+  })
+  if (probe.status === 401) {
+    throw new HaloApiError('用户名或密码错误，或站点开启了二次验证', 401)
+  }
+  if (!probe.ok) {
+    throw new HaloApiError(`Halo 登录失败（${probe.status}）`, probe.status)
+  }
+
+  return {
+    async request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+      const method = options.method ?? 'GET'
+      const response = await fetch(`${API_BASE}${path}`, {
+        method,
+        credentials: 'same-origin',
+        headers: {
+          ...XHR_HEADERS,
+          ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      })
+      const parsed = await parseResponse(response)
+      if (response.ok) return parsed as T
+      throw new HaloApiError(responseMessage(parsed, response.status), response.status)
+    },
+  }
 }
 
 export async function verifyPatToken(token: string): Promise<void> {
@@ -201,35 +260,41 @@ export async function deleteRemotePost(name: string, settings: HaloSettings): Pr
 
 const CONFIG_MAP_PREFIX = 'halo-lite-writer-pat-'
 
+function configMapName(fingerprint: string): string {
+  return `${CONFIG_MAP_PREFIX}${fingerprint}`
+}
+
 export async function fetchStoredPat(
+  session: HaloSession,
   fingerprint: string,
-  username: string,
-  password: string,
 ): Promise<{ salt: string; iv: string; data: string } | null> {
-  const name = `${CONFIG_MAP_PREFIX}${fingerprint}`
+  const name = configMapName(fingerprint)
   try {
-    const configMap = await haloBasicRequest<HaloConfigMap>(
+    const configMap = await session.request<HaloConfigMap>(
       `/apis/core.halo.run/v1alpha1/configmaps/${encodeURIComponent(name)}`,
-      username,
-      password,
     )
     const data = configMap.data ?? {}
     if (!data.pat || !data.salt || !data.iv) return null
     return { salt: data.salt, iv: data.iv, data: data.pat }
   } catch (error) {
-    if (error instanceof HaloApiError && [403, 404].includes(error.status)) return null
+    if (error instanceof HaloApiError && [401, 403, 404].includes(error.status)) return null
     throw error
   }
 }
 
+/**
+ * 写入加密令牌时使用新配置的 PAT（Bearer），而不是会话 Cookie，
+ * 这样不需要 CSRF 令牌，也不会把管理员会话留在浏览器里做写操作。
+ */
 export async function saveStoredPat(
+  token: string,
   fingerprint: string,
   username: string,
-  password: string,
   payload: { salt: string; iv: string; data: string },
 ): Promise<void> {
-  const name = `${CONFIG_MAP_PREFIX}${fingerprint}`
+  const name = configMapName(fingerprint)
   const path = `/apis/core.halo.run/v1alpha1/configmaps/${encodeURIComponent(name)}`
+  const authorization = patAuthorization(token)
   const data = {
     pat: payload.data,
     salt: payload.salt,
@@ -239,19 +304,19 @@ export async function saveStoredPat(
   }
   let existing: HaloConfigMap | null = null
   try {
-    existing = await haloBasicRequest<HaloConfigMap>(path, username, password)
+    existing = await request<HaloConfigMap>(path, authorization)
   } catch (error) {
     if (!(error instanceof HaloApiError) || error.status !== 404) throw error
   }
   if (existing) {
-    await haloBasicRequest(path, username, password, {
+    await request(path, authorization, {
       method: 'PUT',
       body: { ...existing, data: { ...existing.data, ...data } },
     })
     return
   }
   try {
-    await haloBasicRequest('/apis/core.halo.run/v1alpha1/configmaps', username, password, {
+    await request('/apis/core.halo.run/v1alpha1/configmaps', authorization, {
       method: 'POST',
       body: {
         apiVersion: 'core.halo.run/v1alpha1',
@@ -262,8 +327,8 @@ export async function saveStoredPat(
     })
   } catch (error) {
     if (!(error instanceof HaloApiError) || error.status !== 409) throw error
-    const current = await haloBasicRequest<HaloConfigMap>(path, username, password)
-    await haloBasicRequest(path, username, password, {
+    const current = await request<HaloConfigMap>(path, authorization)
+    await request(path, authorization, {
       method: 'PUT',
       body: { ...current, data: { ...current.data, ...data } },
     })

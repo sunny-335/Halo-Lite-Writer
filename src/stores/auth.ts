@@ -8,7 +8,7 @@ import {
   maskToken,
   randomSalt,
 } from '../lib/crypto'
-import { fetchStoredPat, saveStoredPat, verifyBasicCredentials, verifyPatToken } from '../lib/halo'
+import { fetchStoredPat, openHaloSession, saveStoredPat, verifyPatToken } from '../lib/halo'
 import { normalizeSiteUrl } from '../lib/utils'
 import { useSettingsStore } from './settings'
 
@@ -66,10 +66,18 @@ function writeEncryptedPat(record: EncryptedRecord): void {
   localStorage.setItem(PAT_KEY, JSON.stringify(record))
 }
 
+async function decryptToken(password: string, payload: { salt: string; iv: string; data: string }): Promise<string> {
+  try {
+    const key = await deriveKey(password, payload.salt)
+    return await decryptText(payload, key)
+  } catch {
+    return ''
+  }
+}
+
 export const useAuthStore = defineStore('auth', () => {
   const siteUrl = ref(readAccount()?.siteUrl ?? '')
   const username = ref(readAccount()?.username ?? '')
-  const password = ref('')
   const token = ref('')
   const loggedIn = ref(false)
   const busy = ref(false)
@@ -78,27 +86,15 @@ export const useAuthStore = defineStore('auth', () => {
   const maskedToken = computed(() => maskToken(token.value))
   const needsToken = computed(() => loggedIn.value && !token.value)
 
-  async function decryptToken(payload: { salt: string; iv: string; data: string }): Promise<string> {
-    if (!password.value) return ''
-    const key = await deriveKey(password.value, payload.salt)
-    try {
-      return await decryptText(payload, key)
-    } catch {
-      return ''
-    }
-  }
-
   async function login(input: LoginInput): Promise<void> {
     busy.value = true
     try {
       const normalized = normalizeSiteUrl(input.siteUrl)
       if (!normalized) throw new Error('请输入 Halo 站点地址')
       if (!globalThis.crypto?.subtle) throw new Error('当前环境不支持加密接口，请通过 HTTPS 访问本应用')
+      new URL(normalized)
       const name = input.username.trim()
       if (!name) throw new Error('请输入 Halo 用户名')
-      if (!input.password) throw new Error('请输入 Halo 密码')
-      new URL(normalized)
-      await verifyBasicCredentials(name, input.password)
 
       const fingerprint = await accountFingerprint(normalized, name)
       const account = readAccount()
@@ -106,32 +102,34 @@ export const useAuthStore = defineStore('auth', () => {
         && account.username.trim().toLocaleLowerCase() === name.toLocaleLowerCase()
       let salt = sameAccount ? account.salt : randomSalt()
 
-      password.value = input.password
-      sessionKey = await deriveKey(input.password, salt)
+      // Halo 不支持 Basic Auth，密码校验通过表单登录完成，登录会话只用于读取服务器上的加密令牌。
+      const session = await openHaloSession(name, input.password)
+      let remote: { salt: string; iv: string; data: string } | null = null
+      try {
+        remote = await fetchStoredPat(session, fingerprint)
+      } catch {
+        remote = null
+      }
 
       let resolved = ''
-      const remote = await fetchStoredPat(fingerprint, name, input.password)
       if (remote) {
         salt = remote.salt
-        resolved = await decryptToken(remote)
-        if (resolved) {
-          sessionKey = await deriveKey(input.password, salt)
-          writeEncryptedPat({ iv: remote.iv, data: remote.data, salt, updatedAt: Date.now() })
-        }
+        resolved = await decryptToken(input.password, remote)
+        if (resolved) writeEncryptedPat({ iv: remote.iv, data: remote.data, salt, updatedAt: Date.now() })
       }
       if (!resolved) {
         const local = readEncryptedPat()
-        if (local && local.salt === salt) resolved = await decryptToken(local)
+        if (local && local.salt === salt) resolved = await decryptToken(input.password, local)
       }
 
+      sessionKey = await deriveKey(input.password, salt)
       writeAccount({ siteUrl: normalized, username: name, salt })
       siteUrl.value = normalized
       username.value = name
       token.value = resolved
       loggedIn.value = true
 
-      const settings = useSettingsStore()
-      settings.setSession(normalized, resolved)
+      useSettingsStore().setSession(normalized, resolved)
     } finally {
       busy.value = false
     }
@@ -152,7 +150,7 @@ export const useAuthStore = defineStore('auth', () => {
 
     try {
       const fingerprint = await accountFingerprint(account.siteUrl, account.username)
-      await saveStoredPat(fingerprint, account.username, password.value, {
+      await saveStoredPat(value, fingerprint, account.username, {
         salt: account.salt,
         iv: payload.iv,
         data: payload.data,
@@ -169,7 +167,6 @@ export const useAuthStore = defineStore('auth', () => {
   function logout(): void {
     sessionKey = null
     token.value = ''
-    password.value = ''
     loggedIn.value = false
     useSettingsStore().clearSession()
   }
