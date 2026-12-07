@@ -31,6 +31,7 @@
     "@uppy/core": "^4.4.2",
     "@uppy/xhr-upload": "^4.3.3",
     "dexie": "^4.0.11",
+    "jsencrypt": "^3.5.4",
     "lucide-vue-next": "^0.468.0",
     "pinia": "^2.3.0",
     "vant": "^4.9.14",

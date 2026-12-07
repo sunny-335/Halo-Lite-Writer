@@ -273,7 +273,7 @@ proxy: {
 
 ## 首次使用
 
-1. 打开应用会自动进入 **登录** 页，填写 Halo 站点域名、用户名和密码。Halo 不支持 HTTP Basic Auth，因此登录通过 Halo 自身的表单登录（`POST /login` + CSRF）校验，密码只在这台设备内存中短暂使用，不会保存。
+1. 打开应用会自动进入 **登录** 页，填写 Halo 站点域名、用户名和密码。Halo 不支持 HTTP Basic Auth，因此登录通过 Halo 自身的表单登录（`GET /login` 取 CSRF 与 RSA 公钥 → `POST /login`）校验；密码会先用页面公钥做 RSA 加密再提交，且只在这台设备内存中短暂使用，不会保存。
 2. 登录成功后，如果服务器尚未保存过令牌，会弹出不可跳过的 **PAT 配置** 弹窗；未配置令牌前无法进行任何操作。
 3. 在 Halo 控制台「个人中心 → 个人令牌」创建 PAT，授予文章、分类、标签、附件与存储策略的读写权限，粘贴到弹窗中保存。
 4. 令牌会先调用 Halo 接口校验，再使用 PBKDF2 派生的 AES-GCM 密钥加密，分别写入本机 `localStorage` 与 Halo 服务器上的 `ConfigMap`。
@@ -292,8 +292,8 @@ proxy: {
 令牌的服务器端读写使用以下接口。所有业务请求只带 PAT；登录表单会话仅用于读取加密令牌，写入令牌则使用刚配置的 PAT：
 
 ```text
-GET  /halo-api/login                                                # 读取登录页与 CSRF 令牌
-POST /halo-api/login                                                # 表单登录，校验用户名密码
+GET  /halo-api/login                                                # 登录页：CSRF 令牌与 RSA 公钥
+POST /halo-api/login                                                # 表单登录（密码 RSA 加密后提交）
 GET  /halo-api/apis/uc.api.halo.run/v1alpha1/users/-                # 确认会话有效
 GET  /halo-api/apis/core.halo.run/v1alpha1/configmaps/{name}         # 读取加密令牌（会话）
 POST /halo-api/apis/core.halo.run/v1alpha1/configmaps                # 首次保存（PAT）

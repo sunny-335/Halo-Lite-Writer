@@ -1,3 +1,4 @@
+import { JSEncrypt } from 'jsencrypt'
 import type {
   Draft,
   HaloConfigMap,
@@ -160,11 +161,22 @@ export async function openHaloSession(username: string, password: string): Promi
     ?? /value="([^"]+)"[^>]*name="_csrf"/.exec(html)?.[1]
   if (!csrf) throw new HaloApiError('未能读取 Halo 登录页的 CSRF 令牌')
 
-  const body = new URLSearchParams({ username: name, password, _csrf: csrf })
+  // Halo 登录页会用 JSEncrypt（RSA PKCS#1 v1.5）加密密码后再提交，必须使用同一公钥加密。
+  const rawKey = /publicKey\s*=\s*"((?:[^"\\]|\\.)+)"/.exec(html)?.[1]
+  let passwordValue = password
+  if (rawKey) {
+    const encryptor = new JSEncrypt()
+    encryptor.setPublicKey(rawKey.replace(/\\\//g, '/'))
+    const encrypted = encryptor.encrypt(password)
+    if (!encrypted) throw new HaloApiError('密码加密失败，请刷新后重试')
+    passwordValue = encrypted
+  }
+
+  const body = new URLSearchParams({ username: name, password: passwordValue, _csrf: csrf })
   await fetch(`${API_BASE}/login`, {
     method: 'POST',
     credentials: 'same-origin',
-    redirect: 'manual',
+    redirect: 'follow',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'text/html' },
     body: body.toString(),
   })
