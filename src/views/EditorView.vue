@@ -147,6 +147,7 @@ import { useSettingsStore } from '../stores/settings'
 import { fetchTaxonomies } from '../lib/halo'
 import { uploadAttachment } from '../lib/uploader'
 import { matchesShortcut, SHORTCUT_DEFINITIONS } from '../lib/shortcuts'
+import { flushAccountPush } from '../lib/accountSync'
 
 const route = useRoute()
 const router = useRouter()
@@ -412,18 +413,25 @@ const editor = useEditor({
     draft.value.cursor = { from, to }
     if (painterArmed && from !== to) applyPainterMarks(instance)
     else updateSlash(instance)
-    scheduleSave()
+    scheduleSave(false)
   },
 })
 
-function scheduleSave(): void {
+/** 正文改动的自动保存延迟：比逐字写入更平滑，同时仍能保证崩溃恢复。 */
+const AUTOSAVE_DELAY = 1200
+/** 光标、滚动位置这类轻量变化用更长的延迟，避免频繁写库。 */
+const POSITION_SAVE_DELAY = 3000
+
+function scheduleSave(withSnapshot = true): void {
   window.clearTimeout(saveTimer)
-  saveTimer = window.setTimeout(() => { void store.persistCurrent() }, 800)
+  saveTimer = window.setTimeout(() => {
+    void store.persistCurrent(false, withSnapshot)
+  }, withSnapshot ? AUTOSAVE_DELAY : POSITION_SAVE_DELAY)
 }
 
 function onDirty(): void {
   store.markDirty()
-  scheduleSave()
+  scheduleSave(true)
 }
 
 function loadDraft(record: Draft): void {
@@ -436,7 +444,7 @@ function loadDraft(record: Draft): void {
   }
   draft.value!.json = editor.value.getJSON()
   updateEditorState(editor.value)
-  scheduleSave()
+  scheduleSave(false)
   void nextTick(() => {
     if (scrollContainer.value) scrollContainer.value.scrollTop = record.scrollTop
   })
@@ -444,7 +452,7 @@ function loadDraft(record: Draft): void {
 
 async function openFromRoute(): Promise<void> {
   try {
-    // 切换草稿前先把上一篇的待保存内容落盘，避免 800ms 防抖窗口内丢编辑。
+    // 切换草稿前先把上一篇的待保存内容落盘，避免自动保存窗口内丢编辑。
     window.clearTimeout(saveTimer)
     await store.persistCurrent()
     const id = typeof route.query.id === 'string' ? route.query.id : undefined
@@ -671,11 +679,23 @@ function handleShortcut(event: KeyboardEvent): boolean {
   const definition = SHORTCUT_DEFINITIONS.find((item) => matchesShortcut(event, settings.config.shortcuts[item.action]))
   if (!definition) return false
   event.preventDefault()
+  if (definition.action === 'save') {
+    void saveToHalo()
+    return true
+  }
   const heading = /^heading([1-6])$/.exec(definition.action)
   if (heading) setHeading(Number(heading[1]))
   else if (definition.action === 'image') runCommand('image')
   else runCommand(definition.action as EditorCommand)
   return true
+}
+
+// 焦点不在编辑器内（如标题输入框）时也能保存；编辑器内已由 handleShortcut 拦截并 preventDefault。
+function onGlobalKeydown(event: KeyboardEvent): void {
+  if (event.isComposing || event.defaultPrevented) return
+  if (!matchesShortcut(event, settings.config.shortcuts.save)) return
+  event.preventDefault()
+  void saveToHalo()
 }
 
 function openImageLibrary(position: number): void {
@@ -714,12 +734,32 @@ function openMediaLibrary(position: number, mode: 'audio' | 'video'): void {
   showAttachmentLibrary.value = true
 }
 
+function attachmentName(attachment: HaloAttachment): string {
+  return attachment.spec.displayName || attachment.metadata.name
+}
+
+// 部分对象存储不回传 mediaType（尤其 HEIF/HEIC），需要按扩展名兜底，
+// 否则附件库里能看到、点选却被判成「不是图片」。
+function isImageAttachment(attachment: HaloAttachment): boolean {
+  if (attachment.spec.mediaType?.startsWith('image/')) return true
+  return /\.(heic|heif|avif|png|jpe?g|gif|webp|bmp|svg)$/i.test(attachmentName(attachment))
+}
+
+function isVideoAttachment(attachment: HaloAttachment): boolean {
+  if (attachment.spec.mediaType?.startsWith('video/')) return true
+  return /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(attachmentName(attachment))
+}
+
+function isAudioAttachment(attachment: HaloAttachment): boolean {
+  if (attachment.spec.mediaType?.startsWith('audio/')) return true
+  return /\.(mp3|wav|ogg|m4a|flac|aac)$/i.test(attachmentName(attachment))
+}
+
 function selectLibraryAttachment(attachment: HaloAttachment, url: string): void {
-  const mediaType = attachment.spec.mediaType ?? ''
-  const alt = attachment.spec.displayName || attachment.metadata.name
+  const alt = attachmentName(attachment)
 
   if (libraryMode.value === 'gallery') {
-    if (!mediaType.startsWith('image/')) {
+    if (!isImageAttachment(attachment)) {
       showFailToast('请选择图片附件')
       return
     }
@@ -739,7 +779,7 @@ function selectLibraryAttachment(attachment: HaloAttachment, url: string): void 
   }
 
   if (libraryMode.value === 'image') {
-    if (!mediaType.startsWith('image/')) {
+    if (!isImageAttachment(attachment)) {
       showFailToast('请选择图片附件')
       return
     }
@@ -754,7 +794,8 @@ function selectLibraryAttachment(attachment: HaloAttachment, url: string): void 
   }
 
   const expected = libraryMode.value
-  if (!mediaType.startsWith(`${expected}/`)) {
+  const matches = expected === 'video' ? isVideoAttachment(attachment) : isAudioAttachment(attachment)
+  if (!matches) {
     showFailToast(`请选择${expected === 'video' ? '视频' : '音频'}附件`)
     return
   }
@@ -798,7 +839,7 @@ async function onAttachmentFileChange(event: Event): Promise<void> {
 async function saveToHalo(): Promise<void> {
   if (!draft.value) return
   window.clearTimeout(saveTimer)
-  await store.persistCurrent()
+  await store.persistCurrent(false, true, true)
   await store.syncDraft(draft.value.id, false)
 }
 
@@ -814,7 +855,7 @@ async function publish(): Promise<void> {
     return
   }
   window.clearTimeout(saveTimer)
-  await store.persistCurrent()
+  await store.persistCurrent(false, true, true)
   await store.syncDraft(draft.value.id, true)
 }
 
@@ -844,12 +885,13 @@ function onScroll(): void {
   if (slash.open) slash.open = false
   if (!draft.value || !scrollContainer.value) return
   draft.value.scrollTop = scrollContainer.value.scrollTop
-  scheduleSave()
+  scheduleSave(false)
 }
 
 function flushSave(): void {
   window.clearTimeout(saveTimer)
   void store.persistCurrent()
+  flushAccountPush()
 }
 
 watch(() => route.query.id, openFromRoute)
@@ -857,6 +899,7 @@ watch(() => route.query.id, openFromRoute)
 onMounted(() => {
   void openFromRoute()
   window.addEventListener('beforeunload', flushSave)
+  window.addEventListener('keydown', onGlobalKeydown)
   document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
@@ -867,6 +910,7 @@ function onVisibilityChange(): void {
 onBeforeUnmount(() => {
   flushSave()
   window.removeEventListener('beforeunload', flushSave)
+  window.removeEventListener('keydown', onGlobalKeydown)
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>

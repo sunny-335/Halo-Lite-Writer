@@ -37,9 +37,13 @@
                 <Play :size="30" stroke-width="1.4" />
                 <span class="mt-1 text-[10px]">视频</span>
               </div>
+              <div v-else-if="card.audio" class="flex h-full w-full flex-col items-center justify-center bg-zinc-900 text-zinc-300">
+                <Music :size="28" stroke-width="1.4" />
+                <span class="mt-1 text-[10px]">音频</span>
+              </div>
               <FileText v-else :size="38" stroke-width="1.3" class="text-zinc-300" />
               <span v-if="selectable" class="absolute inset-x-3 bottom-3 flex h-9 items-center justify-center rounded-lg bg-zinc-900/90 text-xs font-medium text-white opacity-100 sm:opacity-0 sm:transition sm:group-hover:opacity-100">选择</span>
-              <span v-else-if="card.image || card.video" class="absolute inset-0 flex items-center justify-center bg-zinc-900/0 transition group-hover:bg-zinc-900/20">
+              <span v-else-if="card.image || card.video || card.audio" class="absolute inset-0 flex items-center justify-center bg-zinc-900/0 transition group-hover:bg-zinc-900/20">
                 <ZoomIn :size="22" class="text-white opacity-0 drop-shadow transition group-hover:opacity-100" />
               </span>
             </div>
@@ -72,6 +76,7 @@
         <div class="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-zinc-950/95 p-3">
           <img v-if="isImage(preview)" :src="urlOf(preview)" :alt="nameOf(preview)" class="max-h-[70dvh] w-auto max-w-full object-contain" />
           <video v-else-if="isVideo(preview)" ref="previewVideo" :src="urlOf(preview)" controls autoplay playsinline class="max-h-[70dvh] w-full" />
+          <audio v-else-if="isAudio(preview)" ref="previewAudio" :src="urlOf(preview)" controls class="w-full max-w-lg" />
           <div v-else class="flex flex-col items-center gap-3 py-10 text-zinc-300">
             <FileText :size="46" stroke-width="1.2" />
             <p class="text-xs">该附件类型暂不支持预览</p>
@@ -90,7 +95,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
-import { Copy, ExternalLink, Eye, FileText, Play, RefreshCw, Search, Trash2, Upload, X, ZoomIn } from 'lucide-vue-next'
+import { Copy, ExternalLink, Eye, FileText, Music, Play, RefreshCw, Search, Trash2, Upload, X, ZoomIn } from 'lucide-vue-next'
 import type { HaloAttachment } from '../types'
 import { deleteAttachment, fetchAttachments } from '../lib/halo'
 import { uploadAttachment } from '../lib/uploader'
@@ -104,6 +109,7 @@ interface AttachmentCard {
   thumb: string
   image: boolean
   video: boolean
+  audio: boolean
   sizeLabel: string
 }
 
@@ -126,15 +132,23 @@ const fileInput = ref<HTMLInputElement>()
 const showPreview = ref(false)
 const preview = ref<HaloAttachment | null>(null)
 const previewVideo = ref<HTMLVideoElement>()
+const previewAudio = ref<HTMLAudioElement>()
 let page = 1
 
 function stopPreviewPlayback(): void {
   const video = previewVideo.value
-  if (!video) return
-  video.pause()
-  // 只 pause 标签页仍可能显示“正在播放声音”，必须卸载媒体源。
-  video.removeAttribute('src')
-  video.load()
+  if (video) {
+    video.pause()
+    // 只 pause 标签页仍可能显示“正在播放声音”，必须卸载媒体源。
+    video.removeAttribute('src')
+    video.load()
+  }
+  const audio = previewAudio.value
+  if (audio) {
+    audio.pause()
+    audio.removeAttribute('src')
+    audio.load()
+  }
 }
 
 function closePreview(): void {
@@ -153,7 +167,8 @@ const accept = computed(() => {
   return undefined
 })
 
-const acceptsParam = computed(() => (props.mediaKind ? `${props.mediaKind}/*` : undefined))
+// 不向 Halo 传 accepts：部分版本的 `video/*` 通配过滤会返回空列表，
+// 媒体类型统一在客户端按 mediaType 与扩展名判断。
 const emptyDescription = computed(() => {
   if (props.mediaKind === 'image') return '附件库中还没有图片'
   if (props.mediaKind === 'video') return '附件库中还没有视频'
@@ -215,10 +230,30 @@ const cards = computed<AttachmentCard[]>(() => attachments.value.filter(matchesK
   thumb: isImage(raw) ? thumbnailOf(raw) : '',
   image: isImage(raw),
   video: isVideo(raw),
+  audio: isAudio(raw),
   sizeLabel: formatSize(raw.spec.size),
 })))
 
 let queryId = 0
+
+async function fetchPage(pageNumber: number) {
+  return fetchAttachments(settings.config, { page: pageNumber, size: 48, keyword: keyword.value })
+}
+
+/** 视频/音频通常只占附件库的一小部分，命中太少时自动向后翻页，避免误显示「没有文件」。 */
+async function fillMediaPages(current: number): Promise<void> {
+  if (!props.mediaKind) return
+  let guard = 0
+  while (current === queryId && hasNext.value && guard < 8) {
+    if (attachments.value.some(matchesKind)) return
+    const next = await fetchPage(page + 1)
+    if (current !== queryId) return
+    page += 1
+    attachments.value.push(...(next.items ?? []))
+    hasNext.value = Boolean(next.hasNext)
+    guard += 1
+  }
+}
 
 async function reload(): Promise<void> {
   if (!settings.isConfigured) return
@@ -227,10 +262,12 @@ async function reload(): Promise<void> {
   loading.value = true
   page = 1
   try {
-    const result = await fetchAttachments(settings.config, { page: 1, size: 48, keyword: keyword.value, accepts: acceptsParam.value })
+    const result = await fetchPage(1)
     if (current !== queryId) return
     attachments.value = result.items ?? []
     hasNext.value = Boolean(result.hasNext)
+    loading.value = false
+    await fillMediaPages(current)
   } catch (error) {
     if (current === queryId) showFailToast(error instanceof Error ? error.message : '附件加载失败')
   } finally {
@@ -244,7 +281,7 @@ async function loadMore(): Promise<void> {
   const nextPage = page + 1
   loadingMore.value = true
   try {
-    const result = await fetchAttachments(settings.config, { page: nextPage, size: 48, keyword: keyword.value, accepts: acceptsParam.value })
+    const result = await fetchPage(nextPage)
     if (current !== queryId) return
     page = nextPage
     attachments.value.push(...(result.items ?? []))
@@ -309,7 +346,7 @@ async function copyUrl(attachment: HaloAttachment): Promise<void> {
 }
 
 function openPreview(attachment: HaloAttachment): void {
-  if (!isImage(attachment) && !isVideo(attachment)) {
+  if (!isImage(attachment) && !isVideo(attachment) && !isAudio(attachment)) {
     const url = urlOf(attachment)
     if (url) window.open(url, '_blank', 'noopener')
     return

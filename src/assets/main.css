@@ -134,7 +134,43 @@ input.outline-none:focus-visible {
 .writer-editor .ProseMirror ul,
 .writer-editor .ProseMirror ol {
   margin: 0 0 1.25em;
-  padding-left: 1.5em;
+  padding-left: 1.6em;
+}
+
+/* Tailwind 的 preflight 会把 ul/ol 的 list-style 重置为 none，
+   这里必须显式恢复，否则正文里的无序/有序列表不显示圆点与序号。 */
+.writer-editor .ProseMirror ul {
+  list-style: disc outside;
+}
+
+.writer-editor .ProseMirror ol {
+  list-style: decimal outside;
+}
+
+.writer-editor .ProseMirror ul ul { list-style-type: circle; }
+.writer-editor .ProseMirror ul ul ul { list-style-type: square; }
+.writer-editor .ProseMirror ol ol { list-style-type: lower-alpha; }
+.writer-editor .ProseMirror ol ol ol { list-style-type: lower-roman; }
+
+.writer-editor .ProseMirror li {
+  margin: 0.2em 0;
+}
+
+.writer-editor .ProseMirror li > p {
+  margin: 0 0 0.4em;
+}
+
+.writer-editor .ProseMirror li > p:last-child {
+  margin-bottom: 0;
+}
+
+.writer-editor .ProseMirror li::marker {
+  color: #71717a;
+}
+
+.writer-editor .ProseMirror li > ul,
+.writer-editor .ProseMirror li > ol {
+  margin: 0.25em 0 0.25em;
 }
 
 .writer-editor .ProseMirror blockquote {
@@ -207,11 +243,25 @@ input.outline-none:focus-visible {
 .writer-editor .ProseMirror ul[data-type="taskList"] li {
   display: flex;
   align-items: flex-start;
-  gap: 0.65em;
+  gap: 0.6em;
 }
 
+/* 复选框放在与首行文字等高的容器里垂直居中，避免复选框比文字高半个字。 */
 .writer-editor .ProseMirror ul[data-type="taskList"] li > label {
-  margin-top: 0.42em;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  height: 1.85em;
+  margin: 0;
+  user-select: none;
+}
+
+.writer-editor .ProseMirror ul[data-type="taskList"] input[type="checkbox"] {
+  width: 1em;
+  height: 1em;
+  margin: 0;
+  cursor: pointer;
+  accent-color: #18181b;
 }
 
 .writer-editor .ProseMirror ul[data-type="taskList"] li > div {
@@ -357,3 +407,204 @@ input.outline-none:focus-visible {
     border-radius: 12px !important;
   }
 }
+
+/* ------------------------------------------------------------------
+ * 深色模式
+ * 组件里大量使用 Tailwind 工具类与 @apply 生成的具名类，
+ * 这里按「表面色 / 文字色 / 边框色」统一映射到暗色方案，
+ * 避免逐个组件改写模板。
+ * ------------------------------------------------------------------ */
+html.dark {
+  --van-primary-color: #f4f4f5;
+  --van-text-color: #e4e4e7;
+  --van-text-color-2: #a1a1aa;
+  --van-text-color-3: #71717a;
+  --van-border-color: #2f2f36;
+  --van-background: #0b0b0d;
+  --van-background-2: #17171a;
+  --van-button-primary-background: #f4f4f5;
+  --van-button-primary-border-color: #f4f4f5;
+  --van-button-primary-color: #18181b;
+  --van-button-default-background: #1f1f24;
+  --van-field-input-text-color: #e4e4e7;
+  --van-field-placeholder-text-color: #52525b;
+  --van-popup-background: #17171a;
+  --van-overlay-background: rgba(0, 0, 0, 0.7);
+}
+
+html.dark body {
+  background: #0b0b0d;
+  color: #e4e4e7;
+}
+
+html.dark input,
+html.dark select,
+html.dark textarea {
+  color: #e4e4e7;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #52525b;
+}
+
+/* 表面色 */
+html.dark .bg-white,
+html.dark .bg-white\/95,
+html.dark .bg-white\/90 {
+  background-color: #17171a !important;
+}
+
+html.dark .bg-\[\#fafafa\],
+html.dark .bg-\[\#f7f7f8\] {
+  background-color: #0b0b0d !important;
+}
+
+html.dark .bg-zinc-50 { background-color: #1b1b1f !important; }
+html.dark .bg-zinc-100 { background-color: #212126 !important; }
+html.dark .bg-zinc-200 { background-color: #2a2a30 !important; }
+html.dark .bg-zinc-200\/60,
+html.dark .bg-zinc-200\/70 { background-color: #26262b !important; }
+html.dark .bg-zinc-900,
+html.dark .bg-zinc-900.text-white { background-color: #f4f4f5 !important; color: #18181b !important; }
+html.dark .bg-zinc-950\/95 { background-color: rgba(0, 0, 0, 0.95) !important; }
+
+/* 文字色 */
+html.dark .text-zinc-900 { color: #f4f4f5 !important; }
+html.dark .text-zinc-800 { color: #e4e4e7 !important; }
+html.dark .text-zinc-700 { color: #d4d4d8 !important; }
+html.dark .text-zinc-600 { color: #a8a8b3 !important; }
+html.dark .text-zinc-500 { color: #8f8f9a !important; }
+html.dark .text-zinc-400 { color: #71717a !important; }
+html.dark .text-zinc-300 { color: #52525b !important; }
+
+/* 边框 */
+html.dark .border-zinc-100 { border-color: #26262b !important; }
+html.dark .border-zinc-200,
+html.dark .border-zinc-200\/70,
+html.dark .border-zinc-200\/80,
+html.dark .border-zinc-300 { border-color: #2f2f36 !important; }
+
+/* 交互态 */
+html.dark .hover\:bg-zinc-100:hover { background-color: #26262b !important; }
+html.dark .hover\:bg-zinc-50:hover { background-color: #1f1f24 !important; }
+html.dark .hover\:bg-zinc-700:hover { background-color: #e4e4e7 !important; }
+html.dark .hover\:bg-zinc-50\/60:hover { background-color: #1f1f24 !important; }
+html.dark .hover\:border-zinc-300:hover,
+html.dark .hover\:border-zinc-400:hover { border-color: #3f3f46 !important; }
+html.dark .hover\:text-zinc-900:hover { color: #f4f4f5 !important; }
+html.dark .hover\:text-zinc-800:hover { color: #e4e4e7 !important; }
+
+/* 语义色 */
+html.dark .bg-emerald-50 { background-color: rgba(16, 185, 129, 0.14) !important; }
+html.dark .text-emerald-700 { color: #34d399 !important; }
+html.dark .bg-red-50 { background-color: rgba(239, 68, 68, 0.14) !important; }
+html.dark .text-red-500 { color: #f87171 !important; }
+html.dark .border-red-200 { border-color: #7f1d1d !important; }
+html.dark .text-amber-500 { color: #fbbf24 !important; }
+
+/* 组件内 @apply 生成的具名类优先级更高，需要单独覆盖 */
+html.dark .settings-card,
+html.dark .info-card,
+html.dark .secondary-button,
+html.dark .attachment-button,
+html.dark .gallery-action,
+html.dark .session-button,
+html.dark .icon-button,
+html.dark .card-action,
+html.dark .handle-button,
+html.dark .dialog-input,
+html.dark .text-input,
+html.dark .masked-token,
+html.dark .tab-button,
+html.dark .slash-item,
+html.dark .gallery-select {
+  background-color: #17171a !important;
+  border-color: #2f2f36 !important;
+  color: #a8a8b3 !important;
+}
+
+html.dark .text-input,
+html.dark .dialog-input,
+html.dark .gallery-select {
+  background-color: #1b1b1f !important;
+  color: #e4e4e7 !important;
+}
+
+html.dark .primary-button,
+html.dark .attachment-button-primary,
+html.dark .gallery-action-primary {
+  background-color: #f4f4f5 !important;
+  border-color: #f4f4f5 !important;
+  color: #18181b !important;
+}
+
+html.dark .tab-active {
+  background-color: #f4f4f5 !important;
+  color: #18181b !important;
+}
+
+html.dark .theme-option {
+  background-color: #17171a !important;
+  border-color: #2f2f36 !important;
+  color: #a8a8b3 !important;
+}
+
+html.dark .theme-option-active {
+  background-color: #f4f4f5 !important;
+  border-color: #f4f4f5 !important;
+  color: #18181b !important;
+}
+
+html.dark .settings-icon {
+  background-color: #26262b !important;
+  color: #a8a8b3 !important;
+}
+
+html.dark .van-action-sheet {
+  background-color: #17171a;
+}
+
+html.dark .slash-item-active,
+html.dark .handle-menu-item:hover,
+html.dark .attachment-card:hover,
+html.dark .van-action-sheet__item.is-active {
+  background-color: #26262b !important;
+  color: #f4f4f5 !important;
+}
+
+html.dark .secondary-button:hover,
+html.dark .attachment-button:hover,
+html.dark .gallery-action:hover,
+html.dark .icon-button:hover,
+html.dark .card-action:hover,
+html.dark .handle-button:hover,
+html.dark .session-button:hover {
+  background-color: #26262b !important;
+  color: #f4f4f5 !important;
+}
+
+/* 编辑器排版 */
+html.dark .writer-editor .ProseMirror { color: #d4d4d8; }
+html.dark .writer-editor .ProseMirror h1,
+html.dark .writer-editor .ProseMirror h2,
+html.dark .writer-editor .ProseMirror h3,
+html.dark .writer-editor .ProseMirror h4,
+html.dark .writer-editor .ProseMirror h5 { color: #f4f4f5; }
+html.dark .writer-editor .ProseMirror h6 { color: #a1a1aa; }
+html.dark .writer-editor .ProseMirror blockquote { border-color: #3f3f46; color: #a1a1aa; }
+html.dark .writer-editor .ProseMirror p code { background: #26262b; color: #e4e4e7; }
+html.dark .writer-editor .ProseMirror pre { background: #0f0f12; color: #e4e4e7; border: 1px solid #26262b; }
+html.dark .writer-editor .ProseMirror mark { background: #854d0e; color: #fef3c7; }
+html.dark .writer-editor .ProseMirror hr { border-top-color: #2f2f36; }
+html.dark .writer-editor .ProseMirror th { background: #212126; }
+html.dark .writer-editor .ProseMirror th,
+html.dark .writer-editor .ProseMirror td { border-color: #2f2f36; }
+html.dark .writer-editor .ProseMirror li::marker { color: #8f8f9a; }
+html.dark .writer-editor .ProseMirror a { color: #f4f4f5; text-decoration-color: #52525b; }
+html.dark .writer-editor .ProseMirror a:hover { text-decoration-color: #a1a1aa; }
+html.dark .writer-editor .ProseMirror .ProseMirror-selectednode { outline-color: #3b82f6; }
+html.dark .writer-search-match { background: #a16207; color: #fef3c7; }
+html.dark .writer-search-match-active { background: #ca8a04; color: #18181b; }
+html.dark figcaption,
+html.dark .writer-editor .ProseMirror figcaption { color: #71717a; }

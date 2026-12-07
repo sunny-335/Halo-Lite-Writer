@@ -13,6 +13,10 @@ export const SHORTCUT_DEFINITIONS: { action: ShortcutAction; label: string }[] =
   { action: 'taskList', label: '任务列表' },
   { action: 'quote', label: '引用块' },
   { action: 'codeBlock', label: '代码块' },
+  { action: 'save', label: '保存文章' },
+  { action: 'search', label: '查找替换' },
+  { action: 'undo', label: '撤销' },
+  { action: 'redo', label: '重做' },
 ]
 
 export const DEFAULT_SHORTCUTS: ShortcutMap = {
@@ -30,6 +34,10 @@ export const DEFAULT_SHORTCUTS: ShortcutMap = {
   taskList: 'Alt+T',
   quote: 'Alt+Q',
   codeBlock: 'Alt+E',
+  save: 'Ctrl+S',
+  search: 'Ctrl+F',
+  undo: 'Ctrl+Z',
+  redo: 'Ctrl+Shift+Z',
 }
 
 export function shortcutFromEvent(event: KeyboardEvent): string {

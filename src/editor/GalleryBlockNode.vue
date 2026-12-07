@@ -19,7 +19,7 @@
             :class="layout === 'square' ? 'aspect-square w-full object-cover' : 'w-full object-cover'"
             draggable="false"
           />
-          <span class="pointer-events-none absolute left-1.5 top-1.5 rounded bg-zinc-900/60 px-1.5 py-0.5 text-[10px] text-white opacity-0 transition group-hover:opacity-100">{{ index + 1 }}</span>
+          <span class="gallery-index pointer-events-none absolute left-1.5 top-1.5 rounded bg-zinc-900/60 px-1.5 py-0.5 text-[10px] text-white opacity-0 transition group-hover:opacity-100">{{ index + 1 }}</span>
           <button
             type="button"
             class="gallery-no-drag absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-md bg-white/90 text-zinc-500 opacity-100 shadow-sm sm:opacity-0 sm:transition sm:group-hover:opacity-100"
@@ -152,7 +152,19 @@ onMounted(() => {
       touchStartThreshold: 4,
       filter: '.gallery-no-drag',
       preventOnFilter: false,
-      onEnd: ({ oldIndex, newIndex }) => {
+      // 用统一的拖拽影子，并挂到 body 上，避免影子被块内 relative 容器裁切而错位。
+      forceFallback: true,
+      fallbackOnBody: true,
+      fallbackTolerance: 3,
+      ghostClass: 'gallery-ghost',
+      chosenClass: 'gallery-chosen',
+      dragClass: 'gallery-drag',
+      onStart: (event) => {
+        // 序号与删除按钮属于交互覆盖层，不应出现在拖拽影子里。
+        event.item.classList.add('gallery-dragging')
+      },
+      onEnd: ({ oldIndex, newIndex, item }) => {
+        item.classList.remove('gallery-dragging')
         if (oldIndex === undefined || newIndex === undefined || oldIndex === newIndex) return
         const next = [...images.value]
         const [moved] = next.splice(oldIndex, 1)
@@ -184,5 +196,18 @@ onBeforeUnmount(() => {
 
 .gallery-select {
   @apply h-7 rounded-md border border-zinc-200 bg-white text-[11px] text-zinc-600 outline-none focus:border-zinc-400;
+}
+
+.gallery-dragging .gallery-index,
+.gallery-dragging .gallery-no-drag {
+  opacity: 0 !important;
+}
+
+.gallery-ghost {
+  opacity: 0.4;
+}
+
+.gallery-chosen {
+  border-color: #a1a1aa;
 }
 </style>

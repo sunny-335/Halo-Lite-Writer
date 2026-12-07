@@ -6,6 +6,8 @@ import 'vant/es/dialog/style'
 import './assets/main.css'
 import App from './App.vue'
 import router from './router'
+import './lib/pwaInstall'
+import './stores/theme'
 
 createApp(App).use(createPinia()).use(router).mount('#app')
 

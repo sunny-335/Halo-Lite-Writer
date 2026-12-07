@@ -1,10 +1,11 @@
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { showFailToast, showLoadingToast, showSuccessToast } from 'vant'
 import type { Draft, DraftSnapshot, HaloPost, PendingAction, PostSettingsValue } from '../types'
 import { db, deleteDraftRecord, listDeletedDrafts, listDrafts, listSnapshots, saveDraftRecord } from '../db'
 import { createId, currentAccountOwner, hasDraftContent } from '../lib/utils'
 import { saveDraftToHalo, fetchPostContent, fetchRemotePosts, unwrapListedPost } from '../lib/halo'
+import { scheduleAccountPush, syncAccountFromServer } from '../lib/accountSync'
 import { useSettingsStore } from './settings'
 
 function clone<T>(value: T): T {
@@ -39,6 +40,8 @@ export const useDraftStore = defineStore('drafts', () => {
   const currentDraft = ref<Draft | null>(null)
   const initialized = ref(false)
   const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  /** 本地草稿列表：已发布且没有新改动的文章自动移出，统一在「Halo 文章」中管理。 */
+  const activeDrafts = computed(() => drafts.value.filter((draft) => draft.syncStatus !== 'published'))
 
   async function refreshList(): Promise<void> {
     // 本地草稿按账号隔离，换号登录后看不到上一账号的内容。
@@ -134,7 +137,7 @@ export const useDraftStore = defineStore('drafts', () => {
     saveState.value = 'idle'
   }
 
-  async function persistCurrent(feedback = false): Promise<void> {
+  async function persistCurrent(feedback = false, withSnapshot = true, forceSnapshot = false): Promise<void> {
     if (!currentDraft.value) return
     if (!hasMeaningfulDraft(currentDraft.value)) {
       const persisted = await db.drafts.get(currentDraft.value.id)
@@ -146,9 +149,10 @@ export const useDraftStore = defineStore('drafts', () => {
     saveState.value = 'saving'
     try {
       const copy = clone(currentDraft.value)
-      await saveDraftRecord(copy)
+      await saveDraftRecord(copy, withSnapshot, forceSnapshot)
       replaceInList(copy)
       saveState.value = 'saved'
+      scheduleAccountPush()
       if (feedback) showSuccessToast('已保存到本机')
     } catch (error) {
       saveState.value = 'error'
@@ -163,6 +167,7 @@ export const useDraftStore = defineStore('drafts', () => {
       draft.deletedAt = Date.now()
       draft.updatedAt = Date.now()
       await saveDraftRecord(draft, false)
+      scheduleAccountPush()
     }
     if (currentDraft.value?.id === id) currentDraft.value = null
     await refreshList()
@@ -174,11 +179,13 @@ export const useDraftStore = defineStore('drafts', () => {
     draft.deletedAt = undefined
     draft.updatedAt = Date.now()
     await saveDraftRecord(draft, false)
+    scheduleAccountPush()
     await refreshList()
   }
 
   async function purgeDraft(id: string): Promise<void> {
     await deleteDraftRecord(id)
+    scheduleAccountPush()
     await refreshList()
   }
 
@@ -187,6 +194,7 @@ export const useDraftStore = defineStore('drafts', () => {
     if (!draft) throw new Error('草稿不存在')
     Object.assign(draft, value, { updatedAt: Date.now(), syncStatus: 'local' as const, lastSyncError: undefined })
     await saveDraftRecord(draft)
+    scheduleAccountPush()
     const active = drafts.value.find((item) => item.id === id)
     if (active) Object.assign(active, clone(draft))
     drafts.value.sort((a, b) => b.updatedAt - a.updatedAt)
@@ -265,8 +273,9 @@ export const useDraftStore = defineStore('drafts', () => {
       if (active) Object.assign(active, clone(resultDraft))
       await saveDraftRecord(resultDraft, false)
       replaceInList(resultDraft)
+      scheduleAccountPush()
       loading?.close()
-      if (feedback) showSuccessToast(publish ? '文章已发布' : '已同步到 Halo')
+      if (feedback) showSuccessToast(publish ? '文章已发布，已从本地草稿移出' : '已同步到 Halo')
       return true
     } catch (error) {
       const message = errorMessage(error)
@@ -426,6 +435,7 @@ export const useDraftStore = defineStore('drafts', () => {
 
   return {
     drafts,
+    activeDrafts,
     deletedDrafts,
     currentDraft,
     initialized,
@@ -449,5 +459,6 @@ export const useDraftStore = defineStore('drafts', () => {
     importRemotePost,
     pullRemoteDrafts,
     syncAll,
+    syncAccount: syncAccountFromServer,
   }
 })

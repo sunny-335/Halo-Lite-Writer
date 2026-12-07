@@ -35,7 +35,6 @@
       </nav>
 
       <div class="mt-auto">
-        <InstallAppButton button-class="mb-3 flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-white text-xs font-medium text-zinc-600 transition hover:bg-zinc-50" />
         <div class="rounded-xl border border-zinc-200/80 bg-white p-3 shadow-sm">
         <div class="flex items-center gap-2 text-xs font-medium text-zinc-600">
           <span class="h-2 w-2 rounded-full" :class="settings.isConfigured ? 'bg-emerald-500' : 'bg-amber-500'" />
@@ -87,7 +86,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog } from 'vant'
 import { Files, FolderTree, Images, PenLine, Plus, Settings, SquarePen } from 'lucide-vue-next'
 import PatDialog from './components/PatDialog.vue'
-import InstallAppButton from './components/InstallAppButton.vue'
 import { useAuthStore } from './stores/auth'
 import { useDraftStore } from './stores/drafts'
 import { useSettingsStore } from './stores/settings'

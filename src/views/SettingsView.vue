@@ -63,16 +63,30 @@
         </section>
 
         <section class="settings-card">
-          <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div><h2 class="text-sm font-semibold">安装为应用</h2><p class="mt-1 text-xs leading-5 text-zinc-400">安装后可从桌面或主屏幕独立打开，支持电脑与移动设备。</p></div>
-            <InstallAppButton button-class="secondary-button shrink-0" />
+          <div class="mb-5 flex items-start gap-3">
+            <span class="settings-icon"><SunMoon :size="19" /></span>
+            <div><h2 class="text-sm font-semibold">外观</h2><p class="mt-1 text-xs leading-5 text-zinc-400">「跟随时间」会在 19:00 之后自动切换到暗色，次日 07:00 恢复浅色。</p></div>
+          </div>
+          <div class="grid gap-2 sm:grid-cols-2">
+            <button
+              v-for="option in themeOptions"
+              :key="option.value"
+              type="button"
+              class="theme-option"
+              :class="{ 'theme-option-active': theme.mode === option.value }"
+              @click="theme.setMode(option.value)"
+            >
+              <component :is="option.icon" :size="16" />
+              <span class="flex-1 text-left">{{ option.label }}</span>
+              <Check v-if="theme.mode === option.value" :size="15" />
+            </button>
           </div>
         </section>
 
         <section class="settings-card">
           <div class="mb-5 flex items-start gap-3">
             <span class="settings-icon"><Keyboard :size="19" /></span>
-            <div class="min-w-0 flex-1"><h2 class="text-sm font-semibold">编辑器快捷键</h2><p class="mt-1 text-xs leading-5 text-zinc-400">点击输入框后按下新组合键，Delete 可清除。快捷键在编辑器内生效。</p></div>
+            <div class="min-w-0 flex-1"><h2 class="text-sm font-semibold">编辑器快捷键</h2><p class="mt-1 text-xs leading-5 text-zinc-400">点击输入框后按下新组合键，Delete 可清除。「保存文章」在页面任意位置生效，其余在编辑器内生效。</p></div>
             <button type="button" class="secondary-button !h-9 !px-3" @click="resetShortcuts"><RotateCcw :size="14" /> 重置</button>
           </div>
           <div class="grid gap-2 sm:grid-cols-2">
@@ -103,18 +117,25 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast } from 'vant'
-import { Database, HardDrive, KeyRound, Keyboard, Network, PlugZap, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-vue-next'
+import { Check, Database, HardDrive, KeyRound, Keyboard, Monitor, Moon, Network, PlugZap, RefreshCw, RotateCcw, ShieldCheck, Sun, SunMoon } from 'lucide-vue-next'
 import type { HaloStoragePolicy, ShortcutAction } from '../types'
 import { fetchStoragePolicies, testConnection } from '../lib/halo'
 import { DEFAULT_SHORTCUTS, SHORTCUT_DEFINITIONS, shortcutFromEvent } from '../lib/shortcuts'
 import { useAuthStore } from '../stores/auth'
 import { useSettingsStore } from '../stores/settings'
+import { useThemeStore, type ThemeMode } from '../stores/theme'
 import PatDialog from '../components/PatDialog.vue'
-import InstallAppButton from '../components/InstallAppButton.vue'
 
 const router = useRouter()
 const settings = useSettingsStore()
 const auth = useAuthStore()
+const theme = useThemeStore()
+const themeOptions: { value: ThemeMode; label: string; icon: unknown }[] = [
+  { value: 'system', label: '跟随系统', icon: Monitor },
+  { value: 'light', label: '浅色模式', icon: Sun },
+  { value: 'dark', label: '暗色模式', icon: Moon },
+  { value: 'auto', label: '跟随时间（19:00–07:00）', icon: SunMoon },
+]
 const testing = ref(false)
 const policiesLoading = ref(false)
 const patVisible = ref(false)
@@ -250,4 +271,6 @@ onMounted(() => {
 .info-card { @apply flex items-start gap-3 rounded-xl border border-zinc-200/70 bg-white p-4 text-zinc-400; }
 .info-card h2 { @apply text-xs font-semibold text-zinc-600; }
 .info-card p { @apply mt-1 text-[11px] leading-5 text-zinc-400; }
+.theme-option { @apply flex h-11 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-600 transition hover:bg-zinc-50; }
+.theme-option-active { @apply border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-900; }
 </style>

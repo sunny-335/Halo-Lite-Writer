@@ -17,7 +17,11 @@ const dataDir = process.env.DATA_DIR ? resolve(process.env.DATA_DIR) : join(root
 const port = Number(process.env.PORT ?? 8787)
 const host = process.env.HOST ?? '0.0.0.0'
 const MAX_BODY = 32 * 1024
+// 账号数据（配置 + 草稿密文）单次提交可能包含多篇长文，单独放宽上限。
+const MAX_ACCOUNT_BODY = 16 * 1024 * 1024
 const FINGERPRINT_PATTERN = /^[a-f0-9]{64}$/
+const MAX_ACCOUNT_ITEMS = 400
+const MAX_ITEM_DATA = 4 * 1024 * 1024
 
 mkdirSync(dataDir, { recursive: true })
 const db = new DatabaseSync(join(dataDir, 'pat-store.db'))
@@ -45,6 +49,31 @@ const upsertPat = db.prepare(`
     updated_at = excluded.updated_at
 `)
 const deletePat = db.prepare('DELETE FROM pat_store WHERE fingerprint = ?')
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS account_data (
+    fingerprint TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    item_key TEXT NOT NULL,
+    iv TEXT NOT NULL,
+    data TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (fingerprint, kind, item_key)
+  );
+`)
+const selectAccountItems = db.prepare(
+  'SELECT kind, item_key, iv, data, updated_at FROM account_data WHERE fingerprint = ?',
+)
+const upsertAccountItem = db.prepare(`
+  INSERT INTO account_data (fingerprint, kind, item_key, iv, data, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?)
+  ON CONFLICT(fingerprint, kind, item_key) DO UPDATE SET
+    iv = excluded.iv,
+    data = excluded.data,
+    updated_at = excluded.updated_at
+`)
+const deleteAccountItem = db.prepare('DELETE FROM account_data WHERE fingerprint = ? AND kind = ? AND item_key = ?')
+const deleteAccountAll = db.prepare('DELETE FROM account_data WHERE fingerprint = ?')
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -97,7 +126,7 @@ function httpError(status, message) {
   return Object.assign(new Error(message), { status })
 }
 
-function readJson(req) {
+function readJson(req, maxBody = MAX_BODY) {
   return new Promise((resolveBody, rejectBody) => {
     const chunks = []
     let size = 0
@@ -105,7 +134,7 @@ function readJson(req) {
     req.on('data', (chunk) => {
       if (rejected) return
       size += chunk.length
-      if (size > MAX_BODY) {
+      if (size > maxBody) {
         // 不再 destroy 请求，否则 413 响应还没发出去连接就被断开。
         rejected = true
         chunks.length = 0
@@ -187,6 +216,90 @@ async function handlePatApi(req, res, segments) {
   sendJson(res, 405, { error: 'method_not_allowed' })
 }
 
+function normalizeAccountItem(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const kind = raw.kind === 'config' ? 'config' : raw.kind === 'draft' ? 'draft' : null
+  if (!kind) return null
+  const key = typeof raw.key === 'string' ? raw.key : ''
+  if (!key || key.length > 128) return null
+  const iv = typeof raw.iv === 'string' ? raw.iv : ''
+  const data = typeof raw.data === 'string' ? raw.data : ''
+  if (!iv || iv.length > 64 || !data || data.length > MAX_ITEM_DATA) return null
+  const updatedAt = Number(raw.updatedAt)
+  return { kind, key, iv, data, updatedAt: Number.isFinite(updatedAt) ? Math.trunc(updatedAt) : Date.now() }
+}
+
+/**
+ * 账号级数据同步：配置与草稿都以密文形式按 fingerprint 归组存放。
+ * 服务器只保存 AES-GCM 密文，解密密钥由登录密码在浏览器本地派生，服务端无法还原内容。
+ */
+async function handleAccountApi(req, res, segments) {
+  const fingerprint = decodeURIComponent(segments[2] ?? '')
+  if (!FINGERPRINT_PATTERN.test(fingerprint)) {
+    sendJson(res, 400, { error: 'fingerprint 不合法' })
+    return
+  }
+
+  if (req.method === 'GET') {
+    const rows = selectAccountItems.all(fingerprint)
+    sendJson(res, 200, {
+      items: rows.map((row) => ({
+        kind: row.kind,
+        key: row.item_key,
+        iv: row.iv,
+        data: row.data,
+        updatedAt: row.updated_at,
+      })),
+    })
+    return
+  }
+
+  if (req.method === 'PUT') {
+    const body = await readJson(req, MAX_ACCOUNT_BODY)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      sendJson(res, 400, { error: '请求体必须是 JSON 对象' })
+      return
+    }
+    const rawItems = Array.isArray(body.items) ? body.items : []
+    if (rawItems.length > MAX_ACCOUNT_ITEMS) {
+      sendJson(res, 413, { error: `单次最多同步 ${MAX_ACCOUNT_ITEMS} 条数据` })
+      return
+    }
+    const items = rawItems.map(normalizeAccountItem).filter(Boolean)
+    const removed = (Array.isArray(body.removed) ? body.removed : [])
+      .map((entry) => ({
+        kind: entry?.kind === 'config' ? 'config' : entry?.kind === 'draft' ? 'draft' : null,
+        key: typeof entry?.key === 'string' ? entry.key : '',
+      }))
+      .filter((entry) => entry.kind && entry.key && entry.key.length <= 128)
+
+    db.exec('BEGIN')
+    try {
+      for (const item of items) {
+        upsertAccountItem.run(fingerprint, item.kind, item.key, item.iv, item.data, item.updatedAt)
+      }
+      for (const entry of removed) {
+        deleteAccountItem.run(fingerprint, entry.kind, entry.key)
+      }
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+    sendJson(res, 200, { saved: items.length, removed: removed.length })
+    return
+  }
+
+  if (req.method === 'DELETE') {
+    deleteAccountAll.run(fingerprint)
+    res.writeHead(204, { 'Cache-Control': 'no-store' })
+    res.end()
+    return
+  }
+
+  sendJson(res, 405, { error: 'method_not_allowed' })
+}
+
 function serveStatic(req, res, pathname) {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     sendText(res, 405, 'Method Not Allowed')
@@ -258,6 +371,9 @@ const server = createServer((req, res) => {
         const segments = pathname.split('/').filter(Boolean)
         if (segments.length === 3 && segments[1] === 'pat') {
           return handlePatApi(req, res, segments)
+        }
+        if (segments.length === 3 && segments[1] === 'account') {
+          return handleAccountApi(req, res, segments)
         }
         sendJson(res, 404, { error: 'not_found' })
         return

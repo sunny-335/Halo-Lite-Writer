@@ -3,6 +3,11 @@ import type { Draft, DraftSnapshot } from '../types'
 import { createId } from '../lib/utils'
 
 export const MAX_SNAPSHOTS = 20
+/**
+ * 两次自动快照之间的最小间隔。自动保存本身比这频繁得多，
+ * 若不限制，20 条快照会在几十秒内被写满，历史版本就失去意义。
+ */
+export const SNAPSHOT_MIN_INTERVAL = 5 * 60 * 1000
 
 export class WriterDatabase extends Dexie {
   drafts!: Table<Draft, string>
@@ -33,7 +38,7 @@ export async function listDeletedDrafts(): Promise<Draft[]> {
   return drafts.filter((draft) => Boolean(draft.deletedAt))
 }
 
-export async function saveDraftRecord(draft: Draft, withSnapshot = true): Promise<void> {
+export async function saveDraftRecord(draft: Draft, withSnapshot = true, forceSnapshot = false): Promise<void> {
   const record = copyDraft(draft)
   await db.transaction('rw', db.drafts, db.snapshots, async () => {
     await db.drafts.put(record)
@@ -44,9 +49,10 @@ export async function saveDraftRecord(draft: Draft, withSnapshot = true): Promis
     const metadata = JSON.stringify([record.categories, record.tags])
     const latestMetadata = latest ? JSON.stringify([latest.categories, latest.tags]) : ''
     const changed = !latest || latest.title !== record.title || latest.html !== record.html || latestMetadata !== metadata
+    const now = Date.now()
+    const tooSoon = Boolean(latest) && now - latest!.createdAt < SNAPSHOT_MIN_INTERVAL
 
-    if (changed) {
-      const now = Date.now()
+    if (changed && (forceSnapshot || !tooSoon)) {
       await db.snapshots.put({
         id: createId(),
         draftId: record.id,

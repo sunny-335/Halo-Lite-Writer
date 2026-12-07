@@ -68,6 +68,7 @@ export interface DraftSnapshot {
 export type ShortcutAction =
   | 'heading1' | 'heading2' | 'heading3' | 'heading4' | 'heading5' | 'heading6'
   | 'bold' | 'italic' | 'image' | 'bulletList' | 'orderedList' | 'taskList' | 'quote' | 'codeBlock'
+  | 'save' | 'search' | 'undo' | 'redo'
 
 export type ShortcutMap = Record<ShortcutAction, string>
 

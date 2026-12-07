@@ -3,7 +3,7 @@
     <header class="flex h-16 shrink-0 items-center justify-between border-b border-zinc-200/70 bg-white px-4 md:px-8">
       <div>
         <h1 class="text-lg font-semibold tracking-tight">草稿箱</h1>
-        <p class="mt-0.5 text-[11px] text-zinc-400">{{ store.drafts.length }} 篇本地文章 · 回收站 {{ store.deletedDrafts.length }} 篇</p>
+        <p class="mt-0.5 text-[11px] text-zinc-400">{{ store.activeDrafts.length }} 篇本地文章 · 回收站 {{ store.deletedDrafts.length }} 篇</p>
       </div>
       <div class="flex items-center gap-2">
         <button v-if="tab === 'local' && settings.isConfigured" type="button" class="icon-button" aria-label="同步草稿" title="推送本地草稿到 Halo，并拉取其它设备的草稿" :disabled="syncing" @click="syncAll">
@@ -18,11 +18,11 @@
       </div>
     </header>
 
-    <div class="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-8 md:py-7">
+    <div class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 md:px-8 md:py-7">
       <div class="mx-auto max-w-5xl">
-        <div class="mb-6 inline-flex rounded-xl bg-zinc-200/60 p-1">
+        <div class="mb-6 grid grid-cols-3 gap-1 rounded-xl bg-zinc-200/60 p-1 sm:inline-flex">
           <button type="button" class="tab-button" :class="{ 'tab-active': tab === 'local' }" @click="tab = 'local'">
-            本地草稿 <span class="ml-1 opacity-60">{{ store.drafts.length }}</span>
+            本地草稿 <span class="ml-1 opacity-60">{{ store.activeDrafts.length }}</span>
           </button>
           <button type="button" class="tab-button" :class="{ 'tab-active': tab === 'remote' }" @click="openRemote">
             Halo 文章
@@ -33,14 +33,14 @@
         </div>
 
         <template v-if="tab === 'local'">
-          <van-empty v-if="store.drafts.length === 0" image-size="88" description="还没有草稿，开始写点什么吧">
+          <van-empty v-if="store.activeDrafts.length === 0" image-size="88" description="还没有草稿，开始写点什么吧">
             <button type="button" class="mt-2 h-10 rounded-xl bg-zinc-900 px-5 text-xs font-medium text-white" @click="newDraft">新建文章</button>
           </van-empty>
           <div v-else class="grid gap-4 md:grid-cols-2">
             <article
-              v-for="item in store.drafts"
+              v-for="item in store.activeDrafts"
               :key="item.id"
-              class="group cursor-pointer rounded-xl border border-zinc-200/80 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-zinc-300"
+              class="group min-w-0 cursor-pointer overflow-hidden rounded-xl border border-zinc-200/80 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-zinc-300"
               tabindex="0"
               @click="openDraft(item.id)"
               @keydown.enter="openDraft(item.id)"
@@ -54,7 +54,7 @@
                   <MoreHorizontal :size="20" />
                 </button>
               </div>
-              <p class="mt-3 line-clamp-3 min-h-[60px] text-sm leading-5 text-zinc-500">
+              <p class="mt-3 line-clamp-3 min-h-[60px] break-words text-sm leading-5 text-zinc-500">
                 {{ excerpt(item.html) || '空白文章' }}
               </p>
               <p v-if="item.lastSyncError" class="mt-3 truncate text-xs text-red-500">{{ item.lastSyncError }}</p>
@@ -85,21 +85,21 @@
           </div>
           <van-empty v-else-if="remotePosts.length === 0" image-size="88" description="Halo 站点还没有文章" />
           <div v-else class="grid gap-4 md:grid-cols-2">
-            <article v-for="item in remotePosts" :key="postOf(item).metadata.name" class="rounded-xl border border-zinc-200/80 bg-white p-5 shadow-sm">
+            <article v-for="item in remotePosts" :key="postOf(item).metadata.name" class="min-w-0 overflow-hidden rounded-xl border border-zinc-200/80 bg-white p-5 shadow-sm">
               <div class="flex items-center justify-between gap-3">
-                <span class="rounded-full px-2.5 py-1 text-[11px] font-medium" :class="postOf(item).spec.publish ? 'bg-emerald-50 text-emerald-700' : 'bg-zinc-100 text-zinc-500'">
+                <span class="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium" :class="postOf(item).spec.publish ? 'bg-emerald-50 text-emerald-700' : 'bg-zinc-100 text-zinc-500'">
                   {{ postOf(item).spec.publish ? '已发布' : 'Halo 草稿' }}
                 </span>
-                <span class="text-[11px] text-zinc-400">{{ formatDate(postOf(item).metadata.creationTimestamp) }}</span>
+                <span class="shrink-0 text-[11px] text-zinc-400">{{ formatDate(postOf(item).metadata.creationTimestamp) }}</span>
               </div>
               <h2 class="mt-4 truncate text-base font-semibold tracking-tight">{{ postOf(item).spec.title || '无标题文章' }}</h2>
               <p class="mt-2 truncate text-xs text-zinc-400">/{{ postOf(item).spec.slug }}</p>
               <div class="mt-5 flex items-center gap-2">
-                <button type="button" class="flex h-10 flex-1 items-center justify-center gap-2 rounded-xl border border-zinc-200 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50" @click="editRemote(item)">
-                  <SquarePen :size="16" /> 在 Lite Writer 中编辑
+                <button type="button" class="flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border border-zinc-200 px-2 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50" @click="editRemote(item)">
+                  <SquarePen :size="16" class="shrink-0" /><span class="truncate">在 Lite Writer 中编辑</span>
                 </button>
-                <a v-if="postOf(item).spec.publish && postOf(item).status?.permalink" :href="permaLinkOf(item)" target="_blank" rel="noopener" class="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 text-zinc-500 transition hover:bg-zinc-50" title="打开文章"><ExternalLink :size="16" /></a>
-                <button type="button" class="flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-200 text-zinc-500 transition hover:bg-zinc-50" aria-label="更多文章操作" @click="remoteMore(item)"><MoreHorizontal :size="18" /></button>
+                <a v-if="postOf(item).spec.publish && postOf(item).status?.permalink" :href="permaLinkOf(item)" target="_blank" rel="noopener" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200 text-zinc-500 transition hover:bg-zinc-50" title="打开文章"><ExternalLink :size="16" /></a>
+                <button type="button" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200 text-zinc-500 transition hover:bg-zinc-50" aria-label="更多文章操作" @click="remoteMore(item)"><MoreHorizontal :size="18" /></button>
               </div>
             </article>
           </div>
@@ -451,7 +451,7 @@ onMounted(async () => {
   @apply flex h-11 w-11 items-center justify-center rounded-xl text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-40;
 }
 .tab-button {
-  @apply h-9 min-w-28 rounded-[10px] px-4 text-xs font-medium text-zinc-500 transition;
+  @apply h-9 min-w-0 rounded-[10px] px-2 text-xs font-medium text-zinc-500 transition sm:min-w-28 sm:px-4;
 }
 .tab-active {
   @apply bg-white text-zinc-900 shadow-sm;

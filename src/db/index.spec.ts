@@ -48,7 +48,7 @@ describe('offline draft storage', () => {
     vi.spyOn(Date, 'now').mockImplementation(() => now++)
     for (let index = 0; index < 25; index += 1) {
       draft.html = `<p>版本 ${index}</p>`
-      await saveDraftRecord(draft)
+      await saveDraftRecord(draft, true, true)
     }
     vi.restoreAllMocks()
 
@@ -56,6 +56,17 @@ describe('offline draft storage', () => {
     expect(snapshots).toHaveLength(MAX_SNAPSHOTS)
     expect(snapshots[0].html).toBe('<p>版本 24</p>')
     expect(snapshots.at(-1)?.html).toBe('<p>版本 5</p>')
+  })
+
+  it('throttles automatic snapshots but still saves the latest content', async () => {
+    const draft = makeDraft()
+    await saveDraftRecord(draft)
+    draft.html = '<p>第二次</p>'
+    draft.updatedAt = Date.now() + 1000
+    await saveDraftRecord(draft)
+
+    expect(await listSnapshots(draft.id)).toHaveLength(1)
+    expect((await db.drafts.get(draft.id))?.html).toBe('<p>第二次</p>')
   })
 
   it('does not duplicate snapshots for cursor-only changes and cascades deletion', async () => {

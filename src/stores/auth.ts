@@ -9,6 +9,7 @@ import {
   randomSalt,
 } from '../lib/crypto'
 import { fetchStoredPat, saveStoredPat, verifyHaloPassword, verifyPatToken } from '../lib/halo'
+import { clearAccountSession, setAccountSession, syncAccountFromServer } from '../lib/accountSync'
 import { clearSessionKeys, loadSessionKey, saveSessionKey } from '../lib/sessionKeys'
 import { ACCOUNT_STORAGE_KEY, currentAccountOwner, normalizeSiteUrl } from '../lib/utils'
 import { useSettingsStore } from './settings'
@@ -144,9 +145,13 @@ export const useAuthStore = defineStore('auth', () => {
 
       useSettingsStore().setSession(normalized, resolved)
 
+      // 用同一把会话密钥同步账号级数据（配置 + 草稿），实现跨设备续编。
+      setAccountSession(sessionKey, fingerprint)
+
       // 账号切换后重置草稿视图，避免看到上一账号的本地草稿。
       const { useDraftStore } = await import('./drafts')
       useDraftStore().reset()
+      void syncAccountFromServer().catch(() => undefined)
     } finally {
       busy.value = false
     }
@@ -197,7 +202,6 @@ export const useAuthStore = defineStore('auth', () => {
     lookupFingerprint = account.fingerprint ?? null
     siteUrl.value = account.siteUrl
     username.value = account.username
-    loggedIn.value = true
     let resolved = ''
     const local = readEncryptedPat()
     if (local) {
@@ -207,13 +211,20 @@ export const useAuthStore = defineStore('auth', () => {
         resolved = ''
       }
     }
+    // 先写入令牌再置登录态，避免 needsToken 在两者之间短暂为真而闪现 PAT 认证框。
     token.value = resolved
+    loggedIn.value = true
     useSettingsStore().setSession(account.siteUrl, resolved)
+    if (account.fingerprint) {
+      setAccountSession(key, account.fingerprint)
+      void syncAccountFromServer().catch(() => undefined)
+    }
   }
 
   function logout(): void {
     sessionKey = null
     lookupFingerprint = null
+    clearAccountSession()
     token.value = ''
     loggedIn.value = false
     useSettingsStore().clearSession()

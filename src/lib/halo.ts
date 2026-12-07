@@ -342,6 +342,51 @@ export async function saveStoredPat(
   }
 }
 
+export interface AccountItem {
+  kind: 'config' | 'draft'
+  key: string
+  iv: string
+  data: string
+  updatedAt: number
+}
+
+export interface AccountPushPayload {
+  items: AccountItem[]
+  removed: { kind: 'config' | 'draft'; key: string }[]
+}
+
+/** 读取服务器上当前账号的密文配置与草稿。 */
+export async function fetchAccountData(fingerprint: string): Promise<AccountItem[]> {
+  let response: Response
+  try {
+    response = await fetch(`${APP_API_BASE}/account/${fingerprint}`, { headers: { Accept: 'application/json' } })
+  } catch {
+    throw appApiUnavailable()
+  }
+  if (response.status === 404) return []
+  if (!response.ok) throw new HaloApiError(`读取账号数据失败（${response.status}）`, response.status)
+  const body = await response.json().catch(() => null) as { items?: AccountItem[] } | null
+  return Array.isArray(body?.items) ? body.items : []
+}
+
+/** 把本机新增/修改的密文数据推送到服务器，并删除已彻底删除的条目。 */
+export async function pushAccountData(fingerprint: string, payload: AccountPushPayload): Promise<void> {
+  let response: Response
+  try {
+    response = await fetch(`${APP_API_BASE}/account/${fingerprint}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(payload),
+    })
+  } catch {
+    throw appApiUnavailable()
+  }
+  if (!response.ok) {
+    const message = await response.text().catch(() => '')
+    throw new HaloApiError(message || `同步账号数据失败（${response.status}）`, response.status)
+  }
+}
+
 
 export function unwrapListedPost(item: ListedPost): HaloPost {
   if (item.post) return item.post
