@@ -9,7 +9,7 @@
 - **草稿与回收站**：有效草稿写入 IndexedDB，删除后进入回收站，可恢复或彻底删除；Halo 文章支持编辑、发布、取消发布与删除。
 - **PWA**：可安装到手机桌面，离线缓存应用外壳与图片。
 - **Halo 集成**：登录后所有操作只使用个人访问令牌（PAT），支持文章、分类、标签和附件，保存草稿、发布和读取已有文章。
-- **登录与令牌安全**：首次进入需要输入站点域名、用户名和密码，随后配置 PAT；PAT 使用 AES-GCM 加密后保存在本机与 Halo 服务器，界面只显示脱敏结果。
+- **登录与令牌安全**：首次进入需要输入站点域名、用户名和密码，随后配置 PAT；PAT 使用 AES-GCM 加密后保存在本机与服务器 SQLite 数据库，界面只显示脱敏结果。
 - **文章配置**：slug、封面、可见范围、优先级、发布时间、置顶、评论、摘要、分类和标签。
 - **可配置快捷键**：默认提供 Alt+1–6、Alt+B、Alt+I、Alt+P 等组合键。
 - **响应式**：移动端全屏编辑 + 底部导航，桌面端左侧导航 + 右侧内容。
@@ -31,8 +31,9 @@
 | UI 组件 | Vant 4 |
 | 样式 | TailwindCSS（移动端优先） |
 | PWA | vite-plugin-pwa + Workbox |
+| 数据服务 | Node 24 + 内置 `node:sqlite`（无额外依赖） |
 
-构建产物为纯静态文件，运行时不需要 Node 服务。镜像中的 Nginx **只托管静态页面，不包含 `/halo-api` 反向代理**，API 转发由外层 Nginx、Caddy、宝塔或其他网关负责。
+前端构建产物为静态文件；加密令牌的服务器存储由内置数据服务（`server/index.mjs` + SQLite）提供。Docker 镜像中的 Node 进程同时托管静态页面与 `/app-api`，**不包含 `/halo-api` 反向代理**，Halo 转发仍由外层 Nginx、Caddy、宝塔或其他网关负责。
 
 ---
 
@@ -83,17 +84,18 @@ location /halo-api/ {
 ghcr.io/sunny-335/halo-lite-writer
 ```
 
-启动静态应用容器：
+启动应用容器（内置静态文件服务与 SQLite 数据服务）：
 
 ```bash
 docker run -d \
   --name halo-lite-writer \
   --restart unless-stopped \
   -p 8080:80 \
+  -v halo-lite-writer-data:/app/data \
   ghcr.io/sunny-335/halo-lite-writer:latest
 ```
 
-容器监听 `80`，自带 `/healthz` 健康检查。随后在外层 Nginx 同时配置应用和 API：
+容器监听 `80`，自带 `/healthz` 健康检查。`/app/data` 是加密令牌数据库（`pat-store.db`）所在目录，**必须挂载卷**，否则重建容器会丢失服务器端令牌记录。随后在外层 Nginx 同时配置应用和 API：
 
 ```nginx
 server {
@@ -149,6 +151,8 @@ services:
     restart: unless-stopped
     expose:
       - "80"
+    volumes:
+      - writer-data:/app/data
 
   gateway:
     image: nginx:1.27-alpine
@@ -167,6 +171,9 @@ services:
     image: halohub/halo:2.27
     container_name: halo
     restart: unless-stopped
+
+volumes:
+  writer-data:
 ```
 
 `gateway.conf` 示例（这里使用末尾 `/`，把 `/halo-api` 前缀剥离后转发给 Halo 根路径）：
@@ -203,26 +210,32 @@ git clone git@github.com:sunny-335/Halo-Lite-Writer.git
 cd Halo-Lite-Writer
 
 docker build -t halo-lite-writer:local .
-docker run -d --name halo-lite-writer -p 8080:80 halo-lite-writer:local
+docker run -d --name halo-lite-writer -p 8080:80 -v halo-lite-writer-data:/app/data halo-lite-writer:local
 ```
 
-Dockerfile 为多阶段构建：Node 22 中执行 `npm ci`、测试和生产构建，再把 `dist` 复制进 `nginx:1.27-alpine`。运行时仍须自行配置外层 `/halo-api` 反代。
+Dockerfile 为多阶段构建：Node 22 中执行 `npm ci`、测试和生产构建，再交给 Node 24 运行时执行 `server/index.mjs`，同时提供静态文件与 SQLite 数据服务。运行时仍须自行配置外层 `/halo-api` 反代。
 
-### 方式四：静态托管
+### 方式四：静态托管 + 独立数据服务
 
-适合 Vercel、Netlify、对象存储静态网站或自有 Nginx：
+适合 Vercel、Netlify、对象存储静态网站或自有 Nginx。静态托管只能提供前端，**加密令牌需要由数据服务写入 SQLite**，因此还需单独运行 `server/index.mjs`：
 
 ```bash
 npm ci
 npm run build
+
+# 在能持久化 data/ 的机器上运行数据服务（默认 0.0.0.0:8787）
+DATA_DIR=/var/lib/halo-lite-writer/data PORT=8787 npm run serve
 ```
+
+> `npm run serve` 需要 Node 24+；Node 22.5–23.3 请使用 `node --experimental-sqlite server/index.mjs`。
 
 将 `dist/` 上传到静态服务器，并满足：
 
 1. **SPA 回退**：未知页面路径返回 `index.html`。
-2. **API 反代**：将 `/halo-api/*` 转发到 Halo。
+2. **Halo 反代**：将 `/halo-api/*` 转发到 Halo。
+3. **数据服务反代**：将 `/app-api/*` 转发到 `server/index.mjs`。
 
-自有 Nginx 的静态托管示例：
+自有 Nginx 示例：
 
 ```nginx
 server {
@@ -239,6 +252,11 @@ server {
         proxy_request_buffering off;
     }
 
+    location /app-api/ {
+        proxy_pass http://127.0.0.1:8787/;
+        proxy_set_header Host $host;
+    }
+
     location / {
         try_files $uri $uri/ /index.html;
     }
@@ -246,6 +264,8 @@ server {
 ```
 
 请使用独立子域名部署，例如 `writer.example.com`。当前工程未配置 `/writer/` 子路径部署所需的 Vite `base`。
+
+> 如果数据服务未启动或 `/app-api` 未代理，前端仍可正常使用，但加密令牌只会加密保存在本机，保存时会提示“无法连接 Lite Writer 数据服务”。
 
 ### 方式五：本地开发
 
@@ -256,7 +276,13 @@ npm ci
 npm run dev
 ```
 
-访问 `http://localhost:5173`。开发环境同样使用 `/halo-api`，在 `vite.config.ts` 的 `server` 中增加：
+另开一个终端启动数据服务（Node 24+ 直接执行）：
+
+```bash
+npm run serve
+```
+
+访问 `http://localhost:5173`。`vite.config.ts` 已内置 `/app-api` → `http://127.0.0.1:8787` 的代理；Halo 的 `/halo-api` 需按需加入：
 
 ```ts
 proxy: {
@@ -276,31 +302,41 @@ proxy: {
 1. 打开应用会自动进入 **登录** 页，填写 Halo 站点域名、用户名和密码。Halo 不支持 HTTP Basic Auth，因此登录通过 Halo 自身的表单登录（`GET /login` 取 CSRF 与 RSA 公钥 → `POST /login`）校验；密码会先用页面公钥做 RSA 加密再提交，且只在这台设备内存中短暂使用，不会保存。
 2. 登录成功后，如果服务器尚未保存过令牌，会弹出不可跳过的 **PAT 配置** 弹窗；未配置令牌前无法进行任何操作。
 3. 在 Halo 控制台「个人中心 → 个人令牌」创建 PAT，授予文章、分类、标签、附件与存储策略的读写权限，粘贴到弹窗中保存。
-4. 令牌会先调用 Halo 接口校验，再使用 PBKDF2 派生的 AES-GCM 密钥加密，分别写入本机 `localStorage` 与 Halo 服务器上的 `ConfigMap`。
+4. 令牌会先调用 Halo 接口校验，再使用 PBKDF2 派生的 AES-GCM 密钥加密，分别写入本机 `localStorage` 与服务器的 SQLite 数据库（`data/pat-store.db`）。
 5. 在 **设置 → 附件与对象存储** 中选择默认上传策略，选择后立即保存；留空则自动使用策略列表中的第一项。
 6. 回到 **编辑** 开始写作。
 
-> 本机 `localStorage` 中不保存明文 PAT、密码或 Basic Auth 凭据。刷新页面会退出登录状态，需要重新输入密码——密码用于派生出解密令牌的密钥，密钥只存在于内存中。
+> 本机 `localStorage` 中不保存明文 PAT 或密码。刷新页面会退出登录状态，需要重新输入密码——密码用于派生出解密令牌的密钥，密钥只存在于内存中。
 
-### 多设备与多人使用
+### 令牌的服务器存储（SQLite）
 
-- 加密令牌按 `站点域名 + 用户名` 生成指纹，存放在服务器端 ConfigMap `halo-lite-writer-pat-<指纹>` 中。
-- 在其它设备登录同一账号并输入密码后，会直接取回并解密该令牌，无需再次粘贴 PAT。
-- 不同用户拥有独立的 ConfigMap，互不覆盖；PAT 权限仍由 Halo 角色决定。
-- 服务器存储的是密文，只有持有账号密码的一方才可解密。若站点禁止创建 ConfigMap 或当前账号无权限，令牌只保存在本机，界面会提示同步失败。
+Halo 自身没有可供第三方写入的通用存储接口（写 `ConfigMap` 会返回 `No static resource`），因此加密令牌改由本项目的轻量数据服务保存：
 
-令牌的服务器端读写使用以下接口。所有业务请求只带 PAT；登录表单会话仅用于读取加密令牌，写入令牌则使用刚配置的 PAT：
+- 数据库文件：`data/pat-store.db`（WAL 模式），目录可用环境变量 `DATA_DIR` 覆盖；Docker 中默认 `/app/data`。
+- 数据表 `pat_store`：`fingerprint`（主键）、`username`、`salt`、`iv`、`data`（密文）、`updated_at`。
+- 记录定位键 = `SHA-256("halo-lite-writer|pat-v1|站点|用户名|密码")`，**密码参与计算**：不知道密码就无法定位服务器上的密文记录，也无法解密。
+- 服务器只保存密文、盐和 IV，不保存密码与明文 PAT。
+- 不同用户、不同站点各自一条记录，互不覆盖。
+- 若数据服务未启动或 `/app-api` 未代理，登录仍可继续，令牌只加密保存在本机，保存时会提示“无法连接 Lite Writer 数据服务”。
+
+数据服务由 [server/index.mjs](server/index.mjs) 提供（Node 内置 `http` + `node:sqlite`，无额外依赖）：
 
 ```text
-GET  /halo-api/login                                                # 登录页：CSRF 令牌与 RSA 公钥
-POST /halo-api/login                                                # 表单登录（密码 RSA 加密后提交）
-GET  /halo-api/apis/uc.api.halo.run/v1alpha1/users/-                # 确认会话有效
-GET  /halo-api/apis/core.halo.run/v1alpha1/configmaps/{name}         # 读取加密令牌（会话）
-POST /halo-api/apis/core.halo.run/v1alpha1/configmaps                # 首次保存（PAT）
-PUT  /halo-api/apis/core.halo.run/v1alpha1/configmaps/{name}         # 更新令牌（PAT）
+GET    /app-api/pat/{fingerprint}   # 读取加密令牌，不存在返回 404
+PUT    /app-api/pat/{fingerprint}   # 写入或更新加密令牌
+DELETE /app-api/pat/{fingerprint}   # 删除
+GET    /healthz                     # 健康检查
 ```
 
-> 所有请求都会携带 `X-Requested-With: XMLHttpRequest`，让 Halo 在未认证时返回 401 JSON，而不是 302 跳转到它的登录页。
+登录密码校验仍然走 Halo 自身接口（Halo 不支持 HTTP Basic Auth）：
+
+```text
+GET  /halo-api/login                                     # 登录页：CSRF 令牌与 RSA 公钥
+POST /halo-api/login                                     # 表单登录（密码 RSA 加密后提交）
+GET  /halo-api/apis/uc.api.halo.run/v1alpha1/users/-     # 确认登录成功
+```
+
+> 所有 Halo 请求都会携带 `X-Requested-With: XMLHttpRequest`，让 Halo 在未认证时返回 401 JSON，而不是 302 跳转到它的登录页。
 
 ---
 
@@ -482,11 +518,15 @@ git push origin v1.0.0
 | `npm run build` | 类型检查 + 生产构建，输出 `dist/` |
 | `npm run typecheck` | 仅 `vue-tsc` 类型检查 |
 | `npm run test` | Vitest：IndexedDB、空白草稿与 Halo API 契约测试 |
+| `npm run serve` | 启动 Node 数据服务（默认 `0.0.0.0:8787`，含静态文件） |
 | `npm run preview` | 本地查看生产构建，不是文章主题预览 |
 
 ## 目录结构
 
 ```text
+server/
+└─ index.mjs               # 静态文件 + /app-api 数据服务（node:sqlite）
+data/                      # 运行时生成，pat-store.db（已 gitignore）
 src/
 ├─ App.vue
 ├─ assets/main.css
@@ -543,9 +583,15 @@ src/
 
 PAT 权限不足或已失效。确认账号具备文章、分类、标签、附件和存储策略权限。
 
-**服务器同步令牌失败**
+**保存令牌提示“无法连接 Lite Writer 数据服务”**
 
-写入时使用刚配置的 PAT 调用 `POST/PUT /apis/core.halo.run/v1alpha1/configmaps`。若 PAT 所属角色没有 ConfigMap 权限（非管理员或角色受限），写入会失败，此时令牌仍加密保存在本机，仅在当前浏览器可用；界面会提示同步失败但不影响写作。可在 Halo 角色中补充 ConfigMap 相关权限。
+加密令牌由 `server/index.mjs` 写入 SQLite，而不是 Halo。请确认数据服务已启动（`npm run serve` 或 Docker 容器），并且 `/app-api/*` 已反代到该服务；静态托管只部署 `dist` 时不会包含数据服务。
+
+**同步到服务器失败 / 换设备后仍需重新输入 PAT**
+
+- 检查 `data/` 目录是否可写、是否有持久化卷（Docker 需挂载 `/app/data`，否则重建容器会丢失记录）。
+- 换设备时必须使用**与保存令牌时完全相同的站点域名、用户名和密码**：记录定位键包含密码，密码变更后旧记录无法命中。
+- 同步失败时令牌仍加密保存在本机，不影响当前浏览器写作。
 
 **上传提示没有存储策略**
 

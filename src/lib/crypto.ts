@@ -54,9 +54,10 @@ export async function decryptText(payload: Pick<EncryptedPayload, 'iv' | 'data'>
   return decoder.decode(plain)
 }
 
-export async function accountFingerprint(siteUrl: string, username: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(`${siteUrl}|${username.trim().toLocaleLowerCase()}`))
-  return Array.from(new Uint8Array(digest)).slice(0, 10).map((byte) => byte.toString(16).padStart(2, '0')).join('')
+export async function accountFingerprint(siteUrl: string, username: string, password: string): Promise<string> {
+  const material = `halo-lite-writer|pat-v1|${siteUrl}|${username.trim().toLocaleLowerCase()}|${password}`
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(material))
+  return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 export function maskToken(token: string): string {

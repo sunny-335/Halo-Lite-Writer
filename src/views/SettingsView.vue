@@ -24,7 +24,7 @@
           </div>
           <label class="field-label mt-4" for="account-token">个人访问令牌</label>
           <div class="masked-token" id="account-token">{{ auth.maskedToken || '尚未配置令牌' }}</div>
-          <p class="field-help">加密令牌会同步保存在 Halo 服务器，在其它设备登录同一账号时可自动获取，多用户互不影响。</p>
+          <p class="field-help">加密令牌会同步保存在服务器 SQLite 数据库，在其它设备登录同一账号时可自动获取，多用户互不影响。</p>
           <div class="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <button type="button" class="secondary-button" @click="logout">退出登录</button>
             <button v-if="auth.token" type="button" class="secondary-button !text-red-500" @click="clearToken">清除令牌</button>

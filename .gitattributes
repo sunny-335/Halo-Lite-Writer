@@ -3,4 +3,4 @@
 # 容器内需要 LF，否则 #!/bin/sh 解析失败
 *.sh text eol=lf
 Dockerfile text eol=lf
-nginx.conf text eol=lf
+server/*.mjs text eol=lf

@@ -154,13 +154,6 @@ export interface HaloAttachment {
   }
 }
 
-export interface HaloConfigMap {
-  apiVersion?: string
-  kind?: string
-  metadata: HaloMetadata
-  data?: Record<string, string>
-}
-
 export interface HaloListResult<T> {
   items: T[]
   total?: number

@@ -120,7 +120,7 @@ async function logout(): Promise<void> {
   try {
     await showConfirmDialog({
       title: '退出登录？',
-      message: '本机会立即清除内存中的令牌，加密令牌仍保留在 Halo 服务器，下次登录同一账号可自动获取。',
+      message: '本机会立即清除内存中的令牌，加密令牌仍保留在服务器数据库中，下次登录同一账号可自动获取。',
       confirmButtonText: '退出登录',
       cancelButtonText: '取消',
       confirmButtonColor: '#18181b',

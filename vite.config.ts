@@ -33,11 +33,11 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         navigateFallback: 'index.html',
-        navigateFallbackDenylist: [/^\/halo-api\//],
+        navigateFallbackDenylist: [/^\/halo-api\//, /^\/app-api\//],
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
-            urlPattern: ({ url }) => url.pathname.startsWith('/halo-api/'),
+            urlPattern: ({ url }) => url.pathname.startsWith('/halo-api/') || url.pathname.startsWith('/app-api/'),
             handler: 'NetworkOnly',
           },
           {
@@ -56,5 +56,10 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 5173,
+    proxy: {
+      '/app-api': {
+        target: 'http://127.0.0.1:8787',
+      },
+    },
   },
 })

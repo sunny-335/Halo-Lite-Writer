@@ -1,0 +1,274 @@
+import { createServer } from 'node:http'
+import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
+import { extname, join, normalize, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+let DatabaseSync
+try {
+  ({ DatabaseSync } = await import('node:sqlite'))
+} catch {
+  console.error('[halo-lite-writer] 当前 Node 不支持内置 node:sqlite。请使用 Node 24+，或 Node 22.5+ 并加 --experimental-sqlite 参数运行。')
+  process.exit(1)
+}
+
+const rootDir = resolve(fileURLToPath(new URL('..', import.meta.url)))
+const distDir = join(rootDir, 'dist')
+const dataDir = process.env.DATA_DIR ? resolve(process.env.DATA_DIR) : join(rootDir, 'data')
+const port = Number(process.env.PORT ?? 8787)
+const host = process.env.HOST ?? '0.0.0.0'
+const MAX_BODY = 32 * 1024
+const FINGERPRINT_PATTERN = /^[a-f0-9]{64}$/
+
+mkdirSync(dataDir, { recursive: true })
+const db = new DatabaseSync(join(dataDir, 'pat-store.db'))
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA synchronous = NORMAL;
+  CREATE TABLE IF NOT EXISTS pat_store (
+    fingerprint TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    salt TEXT NOT NULL,
+    iv TEXT NOT NULL,
+    data TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+`)
+const selectPat = db.prepare('SELECT username, salt, iv, data, updated_at FROM pat_store WHERE fingerprint = ?')
+const upsertPat = db.prepare(`
+  INSERT INTO pat_store (fingerprint, username, salt, iv, data, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?)
+  ON CONFLICT(fingerprint) DO UPDATE SET
+    username = excluded.username,
+    salt = excluded.salt,
+    iv = excluded.iv,
+    data = excluded.data,
+    updated_at = excluded.updated_at
+`)
+const deletePat = db.prepare('DELETE FROM pat_store WHERE fingerprint = ?')
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+}
+
+function securityHeaders(res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN')
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+}
+
+function sendJson(res, status, body) {
+  const payload = JSON.stringify(body)
+  securityHeaders(res)
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(payload),
+    'Cache-Control': 'no-store',
+  })
+  res.end(payload)
+}
+
+function sendText(res, status, text) {
+  securityHeaders(res)
+  res.writeHead(status, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Content-Length': Buffer.byteLength(text),
+    'Cache-Control': 'no-store',
+  })
+  res.end(text)
+}
+
+function httpError(status, message) {
+  return Object.assign(new Error(message), { status })
+}
+
+function readJson(req) {
+  return new Promise((resolveBody, rejectBody) => {
+    const chunks = []
+    let size = 0
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > MAX_BODY) {
+        rejectBody(httpError(413, '请求体过大'))
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8')
+      if (!text) {
+        resolveBody({})
+        return
+      }
+      try {
+        resolveBody(JSON.parse(text))
+      } catch {
+        rejectBody(httpError(400, '请求体不是合法 JSON'))
+      }
+    })
+    req.on('error', rejectBody)
+  })
+}
+
+function requireString(value, maxLength, field) {
+  if (typeof value !== 'string' || !value || value.length > maxLength) {
+    throw httpError(400, `${field} 不合法`)
+  }
+  return value
+}
+
+async function handlePatApi(req, res, segments) {
+  const fingerprint = decodeURIComponent(segments[2] ?? '')
+  if (!FINGERPRINT_PATTERN.test(fingerprint)) {
+    sendJson(res, 400, { error: 'fingerprint 不合法' })
+    return
+  }
+
+  if (req.method === 'GET') {
+    const row = selectPat.get(fingerprint)
+    if (!row) {
+      sendJson(res, 404, { error: 'not_found' })
+      return
+    }
+    sendJson(res, 200, {
+      username: row.username,
+      salt: row.salt,
+      iv: row.iv,
+      data: row.data,
+      updatedAt: row.updated_at,
+    })
+    return
+  }
+
+  if (req.method === 'PUT') {
+    const body = await readJson(req)
+    const username = requireString(body.username, 128, 'username')
+    const salt = requireString(body.salt, 64, 'salt')
+    const iv = requireString(body.iv, 64, 'iv')
+    const data = requireString(body.data, 8192, 'data')
+    upsertPat.run(fingerprint, username, salt, iv, data, new Date().toISOString())
+    res.writeHead(204, { 'Cache-Control': 'no-store' })
+    res.end()
+    return
+  }
+
+  if (req.method === 'DELETE') {
+    deletePat.run(fingerprint)
+    res.writeHead(204, { 'Cache-Control': 'no-store' })
+    res.end()
+    return
+  }
+
+  sendJson(res, 405, { error: 'method_not_allowed' })
+}
+
+function serveStatic(req, res, pathname) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    sendText(res, 405, 'Method Not Allowed')
+    return
+  }
+  let decoded
+  try {
+    decoded = decodeURIComponent(pathname)
+  } catch {
+    sendText(res, 400, 'Bad Request')
+    return
+  }
+  const candidate = normalize(join(distDir, decoded))
+  if (candidate !== distDir && !candidate.startsWith(distDir + sep)) {
+    sendText(res, 403, 'Forbidden')
+    return
+  }
+  let filePath = candidate
+  let stat = existsSync(filePath) ? statSync(filePath) : null
+  if (!stat || stat.isDirectory()) {
+    filePath = join(distDir, 'index.html')
+    stat = existsSync(filePath) ? statSync(filePath) : null
+  }
+  if (!stat) {
+    sendText(res, 404, 'Not Found')
+    return
+  }
+  const relative = filePath.slice(distDir.length).replaceAll('\\', '/')
+  const immutable = relative.startsWith('/assets/')
+  securityHeaders(res)
+  res.writeHead(200, {
+    'Content-Type': MIME_TYPES[extname(filePath).toLowerCase()] ?? 'application/octet-stream',
+    'Content-Length': stat.size,
+    'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+  })
+  if (req.method === 'HEAD') {
+    res.end()
+    return
+  }
+  createReadStream(filePath).pipe(res)
+}
+
+const server = createServer((req, res) => {
+  const pathname = new URL(req.url ?? '/', 'http://localhost').pathname
+  Promise.resolve()
+    .then(() => {
+      if (pathname === '/healthz') {
+        sendText(res, 200, 'ok\n')
+        return
+      }
+      if (pathname === '/app-api' || pathname.startsWith('/app-api/')) {
+        const segments = pathname.split('/').filter(Boolean)
+        if (segments.length === 3 && segments[1] === 'pat') {
+          return handlePatApi(req, res, segments)
+        }
+        sendJson(res, 404, { error: 'not_found' })
+        return
+      }
+      if (pathname.startsWith('/halo-api/')) {
+        sendJson(res, 502, { error: 'halo_api_not_configured', message: '请由外层 Nginx 将 /halo-api/ 代理到 Halo' })
+        return
+      }
+      serveStatic(req, res, pathname)
+    })
+    .catch((error) => {
+      const status = error?.status ?? 500
+      if (res.headersSent) {
+        res.destroy()
+        return
+      }
+      sendJson(res, status, { error: error?.message ?? 'internal_error' })
+    })
+})
+
+server.listen(port, host, () => {
+  console.log(`[halo-lite-writer] listening on http://${host}:${port}`)
+  console.log(`[halo-lite-writer] static dir: ${distDir}`)
+  console.log(`[halo-lite-writer] data dir: ${dataDir}`)
+})
+
+function shutdown() {
+  server.close(() => {
+    try {
+      db.close()
+    } catch {
+      // ignore
+    }
+    process.exit(0)
+  })
+  setTimeout(() => process.exit(0), 3000).unref()
+}
+
+process.on('SIGINT', shutdown)
+process.on('SIGTERM', shutdown)

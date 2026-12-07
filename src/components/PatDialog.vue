@@ -16,7 +16,7 @@
         <div class="min-w-0 flex-1">
           <h2 class="text-sm font-semibold">配置个人访问令牌</h2>
           <p class="mt-1 text-[11px] leading-5 text-zinc-400">
-            所有 Halo 操作都通过个人访问令牌（PAT）完成。令牌会以 AES-GCM 加密后保存在本机与 Halo 服务器，明文不会写入本地存储。
+            所有 Halo 操作都通过个人访问令牌（PAT）完成。令牌会以 AES-GCM 加密后保存在本机与服务器的 SQLite 数据库，明文不会写入本地存储。
           </p>
         </div>
         <button v-if="closable" type="button" class="-mr-1 -mt-1 flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-zinc-100" aria-label="关闭" @click="close">

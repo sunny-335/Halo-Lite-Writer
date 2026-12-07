@@ -34,7 +34,7 @@
 
         <div class="mt-5 flex items-start gap-2 rounded-xl bg-zinc-50 px-3 py-3 text-[11px] leading-5 text-zinc-400">
           <ShieldCheck :size="15" class="mt-0.5 shrink-0 text-zinc-400" />
-          <span>首次登录需要配置个人访问令牌（PAT）。令牌会加密后保存到 Halo 服务器，在其它设备登录同一账号时可自动获取。</span>
+          <span>首次登录需要配置个人访问令牌（PAT）。令牌会加密后保存到服务器数据库，在其它设备登录同一账号时可自动获取。</span>
         </div>
       </form>
 

@@ -8,7 +8,7 @@ import {
   maskToken,
   randomSalt,
 } from '../lib/crypto'
-import { fetchStoredPat, openHaloSession, saveStoredPat, verifyPatToken } from '../lib/halo'
+import { fetchStoredPat, saveStoredPat, verifyHaloPassword, verifyPatToken } from '../lib/halo'
 import { normalizeSiteUrl } from '../lib/utils'
 import { useSettingsStore } from './settings'
 
@@ -82,6 +82,7 @@ export const useAuthStore = defineStore('auth', () => {
   const loggedIn = ref(false)
   const busy = ref(false)
   let sessionKey: CryptoKey | null = null
+  let lookupFingerprint: string | null = null
 
   const maskedToken = computed(() => maskToken(token.value))
   const needsToken = computed(() => loggedIn.value && !token.value)
@@ -96,17 +97,19 @@ export const useAuthStore = defineStore('auth', () => {
       const name = input.username.trim()
       if (!name) throw new Error('请输入 Halo 用户名')
 
-      const fingerprint = await accountFingerprint(normalized, name)
+      const fingerprint = await accountFingerprint(normalized, name, input.password)
       const account = readAccount()
       const sameAccount = account?.siteUrl === normalized
         && account.username.trim().toLocaleLowerCase() === name.toLocaleLowerCase()
       let salt = sameAccount ? account.salt : randomSalt()
 
-      // Halo 不支持 Basic Auth，密码校验通过表单登录完成，登录会话只用于读取服务器上的加密令牌。
-      const session = await openHaloSession(name, input.password)
+      // Halo 不支持 Basic Auth，密码校验通过表单登录完成。
+      await verifyHaloPassword(name, input.password)
+
+      // 指纹由密码参与计算，不知道密码就无法定位服务器上的密文记录。
       let remote: { salt: string; iv: string; data: string } | null = null
       try {
-        remote = await fetchStoredPat(session, fingerprint)
+        remote = await fetchStoredPat(fingerprint)
       } catch {
         remote = null
       }
@@ -123,6 +126,7 @@ export const useAuthStore = defineStore('auth', () => {
       }
 
       sessionKey = await deriveKey(input.password, salt)
+      lookupFingerprint = fingerprint
       writeAccount({ siteUrl: normalized, username: name, salt })
       siteUrl.value = normalized
       username.value = name
@@ -143,14 +147,14 @@ export const useAuthStore = defineStore('auth', () => {
 
     const account = readAccount()
     if (!account) throw new Error('登录状态已失效，请重新登录')
+    if (!lookupFingerprint) throw new Error('登录状态已失效，请重新登录')
     const payload = await encryptText(value, sessionKey)
     writeEncryptedPat({ iv: payload.iv, data: payload.data, salt: account.salt, updatedAt: Date.now() })
     token.value = value
     useSettingsStore().setToken(value)
 
     try {
-      const fingerprint = await accountFingerprint(account.siteUrl, account.username)
-      await saveStoredPat(value, fingerprint, account.username, {
+      await saveStoredPat(lookupFingerprint, account.username, {
         salt: account.salt,
         iv: payload.iv,
         data: payload.data,
@@ -166,6 +170,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   function logout(): void {
     sessionKey = null
+    lookupFingerprint = null
     token.value = ''
     loggedIn.value = false
     useSettingsStore().clearSession()
@@ -173,6 +178,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   function clearToken(): void {
     token.value = ''
+    lookupFingerprint = null
     localStorage.removeItem(PAT_KEY)
     useSettingsStore().clearSession()
   }
