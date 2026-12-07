@@ -3,7 +3,6 @@ import { VueNodeViewRenderer } from '@tiptap/vue-3'
 import ImageBlockNode from './ImageBlockNode.vue'
 
 export interface ImageBlockStorage {
-  openUpload: (position: number) => void
   openLibrary: (position: number) => void
 }
 
@@ -24,6 +23,14 @@ export const ImageBlock = Node.create<Record<string, never>, ImageBlockStorage>(
         default: '',
         parseHTML: (element) => element.getAttribute('alt') ?? element.querySelector('img')?.getAttribute('alt') ?? '',
       },
+      href: {
+        default: '',
+        parseHTML: (element) => element.querySelector('a')?.getAttribute('href') ?? '',
+      },
+      caption: {
+        default: '',
+        parseHTML: (element) => element.querySelector('figcaption')?.textContent ?? '',
+      },
     }
   },
 
@@ -35,12 +42,15 @@ export const ImageBlock = Node.create<Record<string, never>, ImageBlockStorage>(
   },
 
   renderHTML({ node }) {
-    if (!node.attrs.src) return ['figure', { 'data-type': 'image-block' }]
-    return [
-      'figure',
-      { 'data-type': 'image-block' },
-      ['img', { src: node.attrs.src, alt: node.attrs.alt || '' }],
-    ]
+    const { src, alt, href, caption } = node.attrs
+    if (!src) return ['figure', { 'data-type': 'image-block' }]
+    const image: [string, Record<string, string>] = ['img', { src, alt: alt || '', loading: 'lazy' }]
+    const body: unknown = href
+      ? ['a', { href, target: '_blank', rel: 'noopener noreferrer' }, image]
+      : image
+    const children: unknown[] = [body]
+    if (caption) children.push(['figcaption', {}, caption])
+    return ['figure', { 'data-type': 'image-block' }, ...children]
   },
 
   addNodeView() {
@@ -49,7 +59,6 @@ export const ImageBlock = Node.create<Record<string, never>, ImageBlockStorage>(
 
   addStorage() {
     return {
-      openUpload: () => {},
       openLibrary: () => {},
     }
   },

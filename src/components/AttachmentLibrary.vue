@@ -28,15 +28,20 @@
             :class="{ 'cursor-pointer': selectable }"
             @click="selectable && select(attachment)"
           >
-            <div class="relative flex aspect-square items-center justify-center overflow-hidden bg-zinc-100">
+            <div class="relative flex aspect-square items-center justify-center overflow-hidden bg-zinc-100" @click="selectable ? select(attachment) : openPreview(attachment)">
               <img v-if="isImage(attachment) && urlOf(attachment)" :src="thumbnailOf(attachment)" :alt="nameOf(attachment)" loading="lazy" class="h-full w-full object-cover transition group-hover:scale-[1.02]" />
+              <video v-else-if="isVideo(attachment) && urlOf(attachment)" :src="urlOf(attachment)" preload="metadata" class="h-full w-full object-cover" />
               <FileText v-else :size="38" stroke-width="1.3" class="text-zinc-300" />
               <span v-if="selectable" class="absolute inset-x-3 bottom-3 flex h-9 items-center justify-center rounded-lg bg-zinc-900/90 text-xs font-medium text-white opacity-100 sm:opacity-0 sm:transition sm:group-hover:opacity-100">选择此图片</span>
+              <span v-else-if="isImage(attachment) || isVideo(attachment)" class="absolute inset-0 flex items-center justify-center bg-zinc-900/0 transition group-hover:bg-zinc-900/20">
+                <ZoomIn :size="22" class="text-white opacity-0 drop-shadow transition group-hover:opacity-100" />
+              </span>
             </div>
             <div class="p-3">
               <p class="truncate text-xs font-medium text-zinc-700" :title="nameOf(attachment)">{{ nameOf(attachment) }}</p>
               <p class="mt-1 text-[10px] text-zinc-400">{{ formatSize(attachment.spec.size) }} · {{ attachment.spec.mediaType || '文件' }}</p>
               <div v-if="!selectable" class="mt-3 flex items-center gap-1">
+                <button type="button" class="card-action" title="预览" @click.stop="openPreview(attachment)"><Eye :size="14" /></button>
                 <a v-if="urlOf(attachment)" :href="urlOf(attachment)" target="_blank" rel="noopener" class="card-action" title="打开附件"><ExternalLink :size="14" /></a>
                 <button type="button" class="card-action" title="复制链接" @click.stop="copyUrl(attachment)"><Copy :size="14" /></button>
                 <button type="button" class="card-action ml-auto text-red-500" title="删除附件" @click.stop="remove(attachment)"><Trash2 :size="14" /></button>
@@ -51,17 +56,39 @@
     </div>
 
     <input ref="fileInput" type="file" multiple class="hidden" :accept="imagesOnly ? 'image/*' : undefined" @change="uploadFiles" />
+
+    <van-popup v-model:show="showPreview" position="center" round teleport="body" class="w-[min(94vw,900px)]">
+      <div v-if="preview" class="attachment-preview flex max-h-[88dvh] flex-col">
+        <div class="flex items-center justify-between border-b border-zinc-100 px-4 py-3">
+          <p class="min-w-0 truncate text-sm font-medium">{{ nameOf(preview) }}</p>
+          <button type="button" class="card-action" aria-label="关闭预览" @click="showPreview = false"><X :size="18" /></button>
+        </div>
+        <div class="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-zinc-950/95 p-3">
+          <img v-if="isImage(preview)" :src="urlOf(preview)" :alt="nameOf(preview)" class="max-h-[70dvh] w-auto max-w-full object-contain" />
+          <video v-else-if="isVideo(preview)" :src="urlOf(preview)" controls autoplay class="max-h-[70dvh] w-full" />
+          <div v-else class="flex flex-col items-center gap-3 py-10 text-zinc-300">
+            <FileText :size="46" stroke-width="1.2" />
+            <p class="text-xs">该附件类型暂不支持预览</p>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 border-t border-zinc-100 px-4 py-3">
+          <span class="min-w-0 flex-1 truncate text-[11px] text-zinc-400">{{ urlOf(preview) }}</span>
+          <button type="button" class="attachment-button" @click="copyUrl(preview)"><Copy :size="14" /> 复制链接</button>
+          <a :href="urlOf(preview)" target="_blank" rel="noopener" class="attachment-button attachment-button-primary"><ExternalLink :size="14" /> 打开原文件</a>
+        </div>
+      </div>
+    </van-popup>
   </section>
 </template>
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
-import { Copy, ExternalLink, FileText, RefreshCw, Search, Trash2, Upload, X } from 'lucide-vue-next'
+import { Copy, ExternalLink, Eye, FileText, RefreshCw, Search, Trash2, Upload, X, ZoomIn } from 'lucide-vue-next'
 import type { HaloAttachment } from '../types'
 import { deleteAttachment, fetchAttachments } from '../lib/halo'
 import { uploadAttachment } from '../lib/uploader'
-import { normalizeSiteUrl } from '../lib/utils'
+import { copyText, normalizeSiteUrl } from '../lib/utils'
 import { useSettingsStore } from '../stores/settings'
 
 const props = withDefaults(defineProps<{
@@ -79,6 +106,8 @@ const uploading = ref(false)
 const uploadProgress = ref(0)
 const hasNext = ref(false)
 const fileInput = ref<HTMLInputElement>()
+const showPreview = ref(false)
+const preview = ref<HaloAttachment | null>(null)
 let page = 1
 
 function absoluteUrl(url?: string): string {
@@ -100,6 +129,10 @@ function nameOf(attachment: HaloAttachment): string {
 
 function isImage(attachment: HaloAttachment): boolean {
   return attachment.spec.mediaType?.startsWith('image/') ?? false
+}
+
+function isVideo(attachment: HaloAttachment): boolean {
+  return attachment.spec.mediaType?.startsWith('video/') ?? false
 }
 
 function formatSize(size?: number): string {
@@ -181,12 +214,24 @@ function select(attachment: HaloAttachment): void {
 }
 
 async function copyUrl(attachment: HaloAttachment): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(urlOf(attachment))
-    showSuccessToast('链接已复制')
-  } catch {
-    showFailToast('复制失败，请打开附件后复制地址')
+  const url = urlOf(attachment)
+  if (!url) {
+    showFailToast('该附件没有可用链接')
+    return
   }
+  const ok = await copyText(url)
+  if (ok) showSuccessToast('链接已复制')
+  else showFailToast('复制失败，请长按或打开附件后复制地址')
+}
+
+function openPreview(attachment: HaloAttachment): void {
+  if (!isImage(attachment) && !isVideo(attachment)) {
+    const url = urlOf(attachment)
+    if (url) window.open(url, '_blank', 'noopener')
+    return
+  }
+  preview.value = attachment
+  showPreview.value = true
 }
 
 async function remove(attachment: HaloAttachment): Promise<void> {

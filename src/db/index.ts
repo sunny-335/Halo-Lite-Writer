@@ -24,7 +24,13 @@ function copyDraft(draft: Draft): Draft {
 }
 
 export async function listDrafts(): Promise<Draft[]> {
-  return db.drafts.orderBy('updatedAt').reverse().toArray()
+  const drafts = await db.drafts.orderBy('updatedAt').reverse().toArray()
+  return drafts.filter((draft) => !draft.deletedAt)
+}
+
+export async function listDeletedDrafts(): Promise<Draft[]> {
+  const drafts = await db.drafts.orderBy('updatedAt').reverse().toArray()
+  return drafts.filter((draft) => Boolean(draft.deletedAt))
 }
 
 export async function saveDraftRecord(draft: Draft, withSnapshot = true): Promise<void> {

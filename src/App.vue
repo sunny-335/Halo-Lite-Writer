@@ -74,7 +74,7 @@
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { showConfirmDialog } from 'vant'
-import { Files, Images, PenLine, Plus, Settings, SquarePen } from 'lucide-vue-next'
+import { Files, FolderTree, Images, PenLine, Plus, Settings, SquarePen } from 'lucide-vue-next'
 import { useDraftStore } from './stores/drafts'
 import { useSettingsStore } from './stores/settings'
 import { hasDraftContent } from './lib/utils'
@@ -83,6 +83,7 @@ const navigation = [
   { name: 'editor', label: '编辑', icon: SquarePen },
   { name: 'attachments', label: '附件库', icon: Images },
   { name: 'drafts', label: '草稿箱', icon: Files },
+  { name: 'taxonomy', label: '分类标签', icon: FolderTree },
   { name: 'settings', label: '设置', icon: Settings },
 ] as const
 

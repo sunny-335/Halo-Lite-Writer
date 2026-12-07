@@ -1,8 +1,8 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { showFailToast, showLoadingToast, showSuccessToast } from 'vant'
-import type { Draft, DraftSnapshot, HaloPost, PendingAction } from '../types'
-import { db, deleteDraftRecord, listDrafts, listSnapshots, saveDraftRecord } from '../db'
+import type { Draft, DraftSnapshot, HaloPost, PendingAction, PostSettingsValue } from '../types'
+import { db, deleteDraftRecord, listDeletedDrafts, listDrafts, listSnapshots, saveDraftRecord } from '../db'
 import { createId, hasDraftContent } from '../lib/utils'
 import { saveDraftToHalo } from '../lib/halo'
 import { useSettingsStore } from './settings'
@@ -30,12 +30,14 @@ function hasMeaningfulDraft(draft: Draft): boolean {
 
 export const useDraftStore = defineStore('drafts', () => {
   const drafts = ref<Draft[]>([])
+  const deletedDrafts = ref<Draft[]>([])
   const currentDraft = ref<Draft | null>(null)
   const initialized = ref(false)
   const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
 
   async function refreshList(): Promise<void> {
     drafts.value = await listDrafts()
+    deletedDrafts.value = await listDeletedDrafts()
   }
 
   async function initialize(): Promise<void> {
@@ -92,7 +94,7 @@ export const useDraftStore = defineStore('drafts', () => {
 
   async function openDraft(id: string): Promise<Draft> {
     const draft = await db.drafts.get(id)
-    if (!draft) throw new Error('草稿不存在或已被删除')
+    if (!draft || draft.deletedAt) throw new Error('草稿不存在或已被删除')
     currentDraft.value = clone(draft)
     saveState.value = 'saved'
     return draft
@@ -140,9 +142,39 @@ export const useDraftStore = defineStore('drafts', () => {
   }
 
   async function removeDraft(id: string): Promise<void> {
-    await deleteDraftRecord(id)
+    const draft = await db.drafts.get(id)
+    if (draft) {
+      draft.deletedAt = Date.now()
+      draft.updatedAt = Date.now()
+      await saveDraftRecord(draft, false)
+    }
     if (currentDraft.value?.id === id) currentDraft.value = null
     await refreshList()
+  }
+
+  async function restoreDraft(id: string): Promise<void> {
+    const draft = await db.drafts.get(id)
+    if (!draft) throw new Error('草稿不存在')
+    draft.deletedAt = undefined
+    draft.updatedAt = Date.now()
+    await saveDraftRecord(draft, false)
+    await refreshList()
+  }
+
+  async function purgeDraft(id: string): Promise<void> {
+    await deleteDraftRecord(id)
+    await refreshList()
+  }
+
+  async function updateDraftSettings(id: string, value: PostSettingsValue): Promise<void> {
+    const draft = await db.drafts.get(id)
+    if (!draft) throw new Error('草稿不存在')
+    Object.assign(draft, value, { updatedAt: Date.now(), syncStatus: 'local' as const, lastSyncError: undefined })
+    await saveDraftRecord(draft)
+    const active = drafts.value.find((item) => item.id === id)
+    if (active) Object.assign(active, clone(draft))
+    drafts.value.sort((a, b) => b.updatedAt - a.updatedAt)
+    if (currentDraft.value?.id === id) Object.assign(currentDraft.value, clone(draft))
   }
 
   async function getSnapshots(draftId: string): Promise<DraftSnapshot[]> {
@@ -278,6 +310,7 @@ export const useDraftStore = defineStore('drafts', () => {
 
   return {
     drafts,
+    deletedDrafts,
     currentDraft,
     initialized,
     saveState,
@@ -289,6 +322,9 @@ export const useDraftStore = defineStore('drafts', () => {
     markDirty,
     persistCurrent,
     removeDraft,
+    restoreDraft,
+    purgeDraft,
+    updateDraftSettings,
     getSnapshots,
     restoreSnapshot,
     syncDraft,

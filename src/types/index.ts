@@ -40,6 +40,7 @@ export interface Draft {
   excerpt?: string
   createdAt: number
   updatedAt: number
+  deletedAt?: number
   lastSyncedAt?: number
   syncStatus: SyncStatus
   pendingAction?: PendingAction
@@ -168,8 +169,10 @@ export interface HaloListResult<T> {
 export type EditorCommand =
   | 'bold' | 'italic' | 'strike' | 'underline' | 'highlight' | 'inlineCode' | 'link'
   | 'bulletList' | 'orderedList' | 'taskList' | 'quote' | 'codeBlock'
-  | 'alignLeft' | 'alignCenter' | 'alignRight' | 'image' | 'attachment' | 'table'
-  | 'horizontalRule' | 'clear' | 'undo' | 'redo'
+  | 'alignLeft' | 'alignCenter' | 'alignRight' | 'alignJustify'
+  | 'image' | 'attachment' | 'audio' | 'video' | 'gallery' | 'embed' | 'table'
+  | 'horizontalRule' | 'clear' | 'formatPainter' | 'undo' | 'redo'
+  | 'superscript' | 'subscript'
   | 'addRowBefore' | 'addRowAfter' | 'deleteRow'
   | 'addColumnBefore' | 'addColumnAfter' | 'deleteColumn' | 'deleteTable'
 
@@ -190,6 +193,13 @@ export interface EditorToolbarState {
   alignLeft: boolean
   alignCenter: boolean
   alignRight: boolean
+  alignJustify: boolean
+  superscript: boolean
+  subscript: boolean
+  formatPainter: boolean
+  fontSize: string
+  color: string
+  lineHeight: string
   table: boolean
   canUndo: boolean
   canRedo: boolean

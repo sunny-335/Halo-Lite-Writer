@@ -251,6 +251,62 @@ export async function fetchTaxonomies(settings: HaloSettings): Promise<{
   return { categories: categories.items ?? [], tags: tags.items ?? [] }
 }
 
+export type TaxonomyKind = 'category' | 'tag'
+
+function taxonomyPaths(kind: TaxonomyKind): { console: string; content: string } {
+  const plural = kind === 'category' ? 'categories' : 'tags'
+  return {
+    console: `/apis/api.console.halo.run/v1alpha1/${plural}`,
+    content: `/apis/content.halo.run/v1alpha1/${plural}`,
+  }
+}
+
+export async function createTaxonomy(
+  kind: TaxonomyKind,
+  displayName: string,
+  settings: HaloSettings,
+): Promise<HaloTaxonomy> {
+  const name = displayName.trim()
+  if (!name) throw new HaloApiError(`请输入${kind === 'category' ? '分类' : '标签'}名称`)
+  const slug = slugify(name, `${kind}-${Date.now()}`)
+  const body = {
+    apiVersion: 'content.halo.run/v1alpha1',
+    kind: kind === 'category' ? 'Category' : 'Tag',
+    metadata: { name: slug, generateName: `${kind}-` },
+    spec: kind === 'category'
+      ? { displayName: name, slug, description: '', cover: '', template: '', priority: 0 }
+      : { displayName: name, slug, color: '#ffffff', cover: '' },
+  }
+  const paths = taxonomyPaths(kind)
+  try {
+    return await haloRequest<HaloTaxonomy>(paths.console, settings, { method: 'POST', body })
+  } catch (error) {
+    if (!(error instanceof HaloApiError) || ![404, 405].includes(error.status)) throw error
+  }
+  try {
+    return await haloRequest<HaloTaxonomy>(paths.content, settings, { method: 'POST', body })
+  } catch (error) {
+    if (error instanceof HaloApiError && error.status === 409) {
+      throw new HaloApiError(`${kind === 'category' ? '分类' : '标签'}名称或标识已存在`)
+    }
+    throw new HaloApiError(`创建${kind === 'category' ? '分类' : '标签'}失败：${error instanceof Error ? error.message : name}`)
+  }
+}
+
+export async function deleteTaxonomy(
+  kind: TaxonomyKind,
+  name: string,
+  settings: HaloSettings,
+): Promise<void> {
+  const paths = taxonomyPaths(kind)
+  try {
+    await haloRequest(`${paths.console}/${encodeURIComponent(name)}`, settings, { method: 'DELETE' })
+  } catch (error) {
+    if (!(error instanceof HaloApiError) || ![404, 405].includes(error.status)) throw error
+    await haloRequest(`${paths.content}/${encodeURIComponent(name)}`, settings, { method: 'DELETE' })
+  }
+}
+
 export async function fetchStoragePolicies(settings: HaloSettings): Promise<HaloStoragePolicy[]> {
   const result = await haloRequest<HaloListResult<HaloStoragePolicy>>(
     '/apis/storage.halo.run/v1alpha1/policies?page=1&size=100',

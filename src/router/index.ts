@@ -23,6 +23,12 @@ const router = createRouter({
       meta: { title: '草稿箱' },
     },
     {
+      path: '/taxonomy',
+      name: 'taxonomy',
+      component: () => import('../views/TaxonomyView.vue'),
+      meta: { title: '分类与标签' },
+    },
+    {
       path: '/settings',
       name: 'settings',
       component: () => import('../views/SettingsView.vue'),

@@ -17,17 +17,28 @@
     <div ref="scrollContainer" class="min-h-0 flex-1 overflow-y-auto overscroll-contain" @scroll.passive="onScroll">
       <div class="mx-auto min-h-full w-full max-w-[780px] px-5 pb-20 pt-8 md:px-10 md:pt-12">
         <input v-if="draft" v-model="draft.title" class="mb-7 w-full border-0 bg-transparent text-[32px] font-semibold leading-tight tracking-[-0.035em] text-zinc-900 outline-none placeholder:text-zinc-300 md:text-[40px]" placeholder="无标题文章" aria-label="文章标题" @input="onDirty" />
-        <div class="relative writer-editor">
+        <div class="relative writer-editor" :class="{ 'format-painter-active': toolbarState.formatPainter }">
           <span v-if="isEmpty" class="pointer-events-none absolute left-0 top-0 text-[17px] leading-[1.85] text-zinc-300">开始书写，内容会自动保存在本机…</span>
           <EditorContent :editor="editor" class="min-h-[45vh]" />
         </div>
-        <div class="mt-12 border-t border-zinc-100 pt-4 text-[11px] text-zinc-400">{{ characterCount }} 字 · 离线自动保存</div>
+        <div class="mt-12 flex items-center justify-between border-t border-zinc-100 pt-4 text-[11px] text-zinc-400">
+          <span>{{ characterCount }} 字 · 离线自动保存</span>
+          <span v-if="toolbarState.formatPainter" class="rounded-full bg-zinc-900 px-3 py-1 text-[10px] text-white">格式刷已启用，请选择目标文字</span>
+        </div>
       </div>
     </div>
 
-    <EditorToolbar :state="toolbarState" :uploading="uploading" :upload-progress="uploadProgress" @heading="setHeading" @command="runCommand" />
+    <EditorToolbar
+      :state="toolbarState"
+      :uploading="uploading"
+      :upload-progress="uploadProgress"
+      @heading="setHeading"
+      @command="runCommand"
+      @font-size="setFontSize"
+      @line-height="setLineHeight"
+      @color="setColor"
+    />
 
-    <input ref="imageInput" type="file" accept="image/*" class="hidden" @change="onImageFileChange" />
     <input ref="attachmentInput" type="file" multiple class="hidden" @change="onAttachmentFileChange" />
 
     <van-popup v-model:show="showLinkDialog" position="bottom" round teleport="body">
@@ -37,6 +48,10 @@
         <input id="link-url" v-model="linkUrl" class="dialog-input" placeholder="https://example.com" autocomplete="url" />
         <label v-if="!toolbarState.link && selectionEmpty" class="mb-2 mt-4 block text-xs font-medium text-zinc-500" for="link-text">显示文字</label>
         <input v-if="!toolbarState.link && selectionEmpty" id="link-text" v-model="linkText" class="dialog-input" placeholder="链接文字" />
+        <label class="mt-4 flex cursor-pointer items-center justify-between rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2.5">
+          <span class="text-xs text-zinc-600">在新窗口中打开</span>
+          <van-switch v-model="linkNewWindow" size="20px" />
+        </label>
         <div class="mt-5 flex gap-2">
           <button v-if="toolbarState.link" type="button" class="h-11 rounded-xl border border-red-200 px-4 text-xs font-medium text-red-500" @click="removeLink">移除链接</button>
           <button type="submit" class="h-11 flex-1 rounded-xl bg-zinc-900 text-sm font-medium text-white">完成</button>
@@ -47,7 +62,7 @@
     <van-popup v-model:show="showAttachmentLibrary" position="right" class="writer-attachment-popup" teleport="body">
       <div class="flex h-full flex-col bg-white">
         <header class="flex h-16 shrink-0 items-center justify-between border-b border-zinc-100 px-4">
-          <div><h2 class="text-sm font-semibold">选择图片</h2><p class="mt-0.5 text-[11px] text-zinc-400">从 Halo 附件库选择，或上传新图片</p></div>
+          <div><h2 class="text-sm font-semibold">{{ libraryMode === 'gallery' ? '添加图片集图片' : '选择图片' }}</h2><p class="mt-0.5 text-[11px] text-zinc-400">从 Halo 附件库选择，或上传新图片</p></div>
           <button type="button" class="header-icon" aria-label="关闭附件库" @click="showAttachmentLibrary = false"><X :size="20" /></button>
         </header>
         <AttachmentLibrary selectable images-only @select="selectLibraryImage" />
@@ -63,10 +78,15 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute, useRouter } from 'vue-router'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import type { Editor } from '@tiptap/core'
+import type { Mark } from '@tiptap/pm/model'
 import StarterKit from '@tiptap/starter-kit'
+import TextStyle from '@tiptap/extension-text-style'
+import Color from '@tiptap/extension-color'
 import Link from '@tiptap/extension-link'
 import Underline from '@tiptap/extension-underline'
 import Highlight from '@tiptap/extension-highlight'
+import Superscript from '@tiptap/extension-superscript'
+import Subscript from '@tiptap/extension-subscript'
 import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
 import Table from '@tiptap/extension-table'
@@ -81,6 +101,8 @@ import EditorToolbar from '../components/EditorToolbar.vue'
 import PostSettingsDialog from '../components/PostSettingsDialog.vue'
 import SyncStatus from '../components/SyncStatus.vue'
 import { ImageBlock } from '../editor/ImageBlock'
+import { AudioBlock, EmbedBlock, GalleryBlock, VideoBlock } from '../editor/MediaBlocks'
+import { FontSize, LineHeight } from '../editor/typography'
 import type { Draft, EditorCommand, EditorToolbarState, HaloAttachment, HaloTaxonomy, PostSettingsValue } from '../types'
 import { useDraftStore } from '../stores/drafts'
 import { useSettingsStore } from '../stores/settings'
@@ -94,13 +116,13 @@ const store = useDraftStore()
 const settings = useSettingsStore()
 const draft = computed(() => store.currentDraft)
 const scrollContainer = ref<HTMLElement>()
-const imageInput = ref<HTMLInputElement>()
 const attachmentInput = ref<HTMLInputElement>()
 const showPostSettings = ref(false)
 const showAttachmentLibrary = ref(false)
 const showLinkDialog = ref(false)
 const linkUrl = ref('')
 const linkText = ref('')
+const linkNewWindow = ref(true)
 const selectionEmpty = ref(true)
 const categories = ref<HaloTaxonomy[]>([])
 const tags = ref<HaloTaxonomy[]>([])
@@ -109,15 +131,21 @@ const uploading = ref(false)
 const uploadProgress = ref(0)
 const isEmpty = ref(true)
 const characterCount = ref(0)
+const libraryMode = ref<'image' | 'gallery'>('image')
 const toolbarState = reactive<EditorToolbarState>({
   heading: 0, bold: false, italic: false, strike: false, underline: false, highlight: false,
   inlineCode: false, link: false, bulletList: false, orderedList: false, taskList: false,
   quote: false, codeBlock: false, alignLeft: false, alignCenter: false, alignRight: false,
+  alignJustify: false, superscript: false, subscript: false, formatPainter: false,
+  fontSize: '', color: '', lineHeight: '',
   table: false, canUndo: false, canRedo: false,
 })
 let saveTimer: number | undefined
 let loadedDraftId = ''
 let imageTargetPosition: number | null = null
+let galleryTargetPosition: number | null = null
+let painterMarks: { type: string; attrs: Record<string, unknown> }[] = []
+let painterArmed = false
 
 const saveLabel = computed(() => ({
   idle: '编辑中', saving: '正在保存到本机…', saved: '已保存到本机', error: '本地保存失败',
@@ -139,8 +167,17 @@ function updateEditorState(instance: Editor): void {
   toolbarState.alignLeft = instance.isActive({ textAlign: 'left' })
   toolbarState.alignCenter = instance.isActive({ textAlign: 'center' })
   toolbarState.alignRight = instance.isActive({ textAlign: 'right' })
-  toolbarState.table = instance.isActive('table')
+  toolbarState.alignJustify = instance.isActive({ textAlign: 'justify' })
+  toolbarState.superscript = instance.isActive('superscript')
+  toolbarState.subscript = instance.isActive('subscript')
   toolbarState.heading = [1, 2, 3, 4, 5, 6].find((level) => instance.isActive('heading', { level })) ?? 0
+  toolbarState.fontSize = String(instance.getAttributes('textStyle').fontSize ?? '')
+  toolbarState.color = String(instance.getAttributes('textStyle').color ?? '')
+  toolbarState.lineHeight = String(
+    instance.isActive('heading') ? instance.getAttributes('heading').lineHeight ?? '' : instance.getAttributes('paragraph').lineHeight ?? '',
+  )
+  toolbarState.table = instance.isActive('table')
+  toolbarState.formatPainter = painterArmed
   toolbarState.canUndo = instance.can().undo()
   toolbarState.canRedo = instance.can().redo()
   isEmpty.value = instance.isEmpty
@@ -151,9 +188,15 @@ const editor = useEditor({
   content: '',
   extensions: [
     StarterKit.configure({ heading: { levels: [1, 2, 3, 4, 5, 6] } }),
+    TextStyle,
+    Color,
+    FontSize,
+    LineHeight,
     Underline,
     Highlight,
-    Link.configure({ openOnClick: false, autolink: true, HTMLAttributes: { rel: 'noopener noreferrer' } }),
+    Superscript,
+    Subscript,
+    Link.configure({ openOnClick: false, autolink: true }),
     TaskList,
     TaskItem.configure({ nested: true }),
     Table.configure({ resizable: false }),
@@ -162,14 +205,18 @@ const editor = useEditor({
     TableCell,
     TextAlign.configure({ types: ['heading', 'paragraph'] }),
     ImageBlock,
+    AudioBlock,
+    VideoBlock,
+    GalleryBlock,
+    EmbedBlock,
   ],
   editorProps: {
     attributes: { 'aria-label': '文章正文', spellcheck: 'true' },
     handleKeyDown: (_view, event) => handleShortcut(event),
   },
   onCreate: ({ editor: instance }) => {
-    instance.storage.imageBlock.openUpload = openImageUpload
     instance.storage.imageBlock.openLibrary = openImageLibrary
+    instance.storage.galleryBlock.openLibrary = openGalleryLibrary
     updateEditorState(instance)
   },
   onTransaction: ({ editor: instance }) => updateEditorState(instance),
@@ -183,6 +230,7 @@ const editor = useEditor({
     if (!draft.value) return
     const { from, to } = instance.state.selection
     draft.value.cursor = { from, to }
+    if (painterArmed && from !== to) applyPainterMarks(instance)
     scheduleSave()
   },
 })
@@ -230,8 +278,8 @@ function setHeading(level: number): void {
   else editor.value.chain().focus().setHeading({ level: level as 1 | 2 | 3 | 4 | 5 | 6 }).run()
 }
 
-function insertImageBlock(): void {
-  editor.value?.chain().focus().insertContent({ type: 'imageBlock', attrs: { src: null, alt: '' } }).run()
+function insertBlock(type: string, attrs: Record<string, unknown> = {}): void {
+  editor.value?.chain().focus().insertContent({ type, attrs }).run()
 }
 
 function openAttachmentUpload(): void {
@@ -250,7 +298,9 @@ function openLinkDialog(): void {
   const { from, to } = editor.value.state.selection
   selectionEmpty.value = from === to
   linkText.value = editor.value.state.doc.textBetween(from, to, ' ')
-  linkUrl.value = editor.value.getAttributes('link').href || ''
+  const attrs = editor.value.getAttributes('link')
+  linkUrl.value = attrs.href || ''
+  linkNewWindow.value = attrs.href ? attrs.target === '_blank' : true
   showLinkDialog.value = true
 }
 
@@ -268,16 +318,21 @@ function applyLink(): void {
     showFailToast('请输入有效的 HTTP、HTTPS、邮件或站内链接')
     return
   }
+  const linkAttrs = {
+    href,
+    target: linkNewWindow.value ? '_blank' : null,
+    rel: linkNewWindow.value ? 'noopener noreferrer' : null,
+  }
   const chain = editor.value.chain().focus()
-  if (toolbarState.link) chain.extendMarkRange('link').setLink({ href }).run()
+  if (toolbarState.link) chain.extendMarkRange('link').setLink(linkAttrs).run()
   else if (selectionEmpty.value) {
     const text = linkText.value.trim()
     if (!text) {
       showFailToast('请输入链接显示文字')
       return
     }
-    chain.insertContent({ type: 'text', text, marks: [{ type: 'link', attrs: { href } }] }).run()
-  } else chain.setLink({ href }).run()
+    chain.insertContent({ type: 'text', text, marks: [{ type: 'link', attrs: linkAttrs }] }).run()
+  } else chain.setLink(linkAttrs).run()
   showLinkDialog.value = false
 }
 
@@ -286,9 +341,63 @@ function removeLink(): void {
   showLinkDialog.value = false
 }
 
+function setFontSize(size: string): void {
+  if (!editor.value) return
+  if (!size) editor.value.chain().focus().unsetFontSize().run()
+  else editor.value.chain().focus().setFontSize(size).run()
+}
+
+function setLineHeight(value: string): void {
+  if (!editor.value) return
+  if (!value) editor.value.chain().focus().unsetLineHeight().run()
+  else editor.value.chain().focus().setLineHeight(value).run()
+}
+
+function setColor(value: string): void {
+  editor.value?.chain().focus().setColor(value || '').run()
+}
+
+function applyPainterMarks(instance: Editor): void {
+  const marks = painterMarks
+  painterArmed = false
+  toolbarState.formatPainter = false
+  if (!marks.length) return
+  instance.chain().focus().unsetAllMarks().run()
+  for (const mark of marks) {
+    instance.chain().focus().setMark(mark.type, mark.attrs).run()
+  }
+}
+
+function toggleFormatPainter(): void {
+  if (!editor.value) return
+  if (painterArmed) {
+    painterArmed = false
+    painterMarks = []
+    toolbarState.formatPainter = false
+    return
+  }
+  const { state } = editor.value
+  const marks: readonly Mark[] = state.storedMarks ?? state.selection.$from.marks()
+  painterMarks = marks
+    .filter((mark) => !['link'].includes(mark.type.name))
+    .map((mark) => ({ type: mark.type.name, attrs: { ...mark.attrs } }))
+  painterArmed = true
+  toolbarState.formatPainter = true
+  showToast('格式已复制，请选中目标文字')
+}
+
 function runCommand(command: EditorCommand): void {
   if (command === 'image') {
-    insertImageBlock()
+    insertBlock('imageBlock', { src: null, alt: '', href: '', caption: '' })
+    return
+  }
+  if (command === 'audio' || command === 'video' || command === 'gallery' || command === 'embed') {
+    insertBlock({
+      audio: 'audioBlock',
+      video: 'videoBlock',
+      gallery: 'galleryBlock',
+      embed: 'embedBlock',
+    }[command], command === 'gallery' ? { images: [] } : { src: command === 'embed' ? '' : null })
     return
   }
   if (command === 'attachment') {
@@ -297,6 +406,10 @@ function runCommand(command: EditorCommand): void {
   }
   if (command === 'link') {
     openLinkDialog()
+    return
+  }
+  if (command === 'formatPainter') {
+    toggleFormatPainter()
     return
   }
   const chain = editor.value?.chain().focus()
@@ -313,9 +426,12 @@ function runCommand(command: EditorCommand): void {
     case 'taskList': chain.toggleTaskList().run(); break
     case 'quote': chain.toggleBlockquote().run(); break
     case 'codeBlock': chain.toggleCodeBlock().run(); break
+    case 'superscript': chain.toggleSuperscript().run(); break
+    case 'subscript': chain.toggleSubscript().run(); break
     case 'alignLeft': chain.setTextAlign('left').run(); break
     case 'alignCenter': chain.setTextAlign('center').run(); break
     case 'alignRight': chain.setTextAlign('right').run(); break
+    case 'alignJustify': chain.setTextAlign('justify').run(); break
     case 'table': chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(); break
     case 'horizontalRule': chain.setHorizontalRule().run(); break
     case 'clear': chain.unsetAllMarks().clearNodes().run(); break
@@ -338,21 +454,9 @@ function handleShortcut(event: KeyboardEvent): boolean {
   event.preventDefault()
   const heading = /^heading([1-6])$/.exec(definition.action)
   if (heading) setHeading(Number(heading[1]))
-  else if (definition.action === 'image') insertImageBlock()
+  else if (definition.action === 'image') runCommand('image')
   else runCommand(definition.action as EditorCommand)
   return true
-}
-
-function openImageUpload(position: number): void {
-  if (!settings.isConfigured) {
-    showFailToast('请先在设置中配置 Halo 连接')
-    return
-  }
-  imageTargetPosition = position
-  if (imageInput.value) {
-    imageInput.value.value = ''
-    imageInput.value.click()
-  }
 }
 
 function openImageLibrary(position: number): void {
@@ -360,38 +464,45 @@ function openImageLibrary(position: number): void {
     showFailToast('请先在设置中配置 Halo 连接')
     return
   }
+  libraryMode.value = 'image'
   imageTargetPosition = position
+  galleryTargetPosition = null
   showAttachmentLibrary.value = true
 }
 
-function setImageBlock(url: string, alt: string): void {
-  if (!editor.value) return
-  if (imageTargetPosition !== null && editor.value.state.doc.nodeAt(imageTargetPosition)?.type.name === 'imageBlock') {
-    editor.value.chain().focus().setNodeSelection(imageTargetPosition).updateAttributes('imageBlock', { src: url, alt }).run()
-  } else {
-    editor.value.chain().focus().insertContent({ type: 'imageBlock', attrs: { src: url, alt } }).run()
+function openGalleryLibrary(position: number): void {
+  if (!settings.isConfigured) {
+    showFailToast('请先在设置中配置 Halo 连接')
+    return
   }
+  libraryMode.value = 'gallery'
+  galleryTargetPosition = position
   imageTargetPosition = null
+  showAttachmentLibrary.value = true
 }
 
-async function onImageFileChange(event: Event): Promise<void> {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
-  uploading.value = true
-  uploadProgress.value = 0
-  try {
-    showToast(`开始上传 ${file.name}`)
-    const url = await uploadAttachment(file, settings.config, (value) => { uploadProgress.value = value })
-    setImageBlock(url, file.name)
-    showSuccessToast(`${file.name} 已插入`)
-  } catch (error) {
-    showFailToast(error instanceof Error ? error.message : '图片上传失败')
-  } finally {
-    uploading.value = false
-    uploadProgress.value = 0
+function selectLibraryImage(attachment: HaloAttachment, url: string): void {
+  if (!attachment.spec.mediaType?.startsWith('image/')) {
+    showFailToast('请选择图片附件')
+    return
   }
+  const alt = attachment.spec.displayName || attachment.metadata.name
+  if (libraryMode.value === 'gallery' && galleryTargetPosition !== null && editor.value) {
+    const node = editor.value.state.doc.nodeAt(galleryTargetPosition)
+    if (node?.type.name === 'galleryBlock') {
+      const images = [...((node.attrs.images ?? []) as { src: string; alt?: string }[]), { src: url, alt }]
+      editor.value.chain().focus().setNodeSelection(galleryTargetPosition).updateAttributes('galleryBlock', { images }).run()
+      showSuccessToast('已添加到图片集')
+      return
+    }
+  }
+  if (imageTargetPosition !== null && editor.value?.state.doc.nodeAt(imageTargetPosition)?.type.name === 'imageBlock') {
+    editor.value.chain().focus().setNodeSelection(imageTargetPosition).updateAttributes('imageBlock', { src: url, alt }).run()
+  } else {
+    insertBlock('imageBlock', { src: url, alt, href: '', caption: '' })
+  }
+  imageTargetPosition = null
+  showAttachmentLibrary.value = false
 }
 
 async function onAttachmentFileChange(event: Event): Promise<void> {
@@ -406,7 +517,7 @@ async function onAttachmentFileChange(event: Event): Promise<void> {
       showToast(`开始上传 ${file.name}`)
       try {
         const url = await uploadAttachment(file, settings.config, (value) => { uploadProgress.value = value })
-        editor.value?.chain().focus().insertContent({ type: 'text', text: file.name, marks: [{ type: 'link', attrs: { href: url } }] }).run()
+        editor.value?.chain().focus().insertContent({ type: 'text', text: file.name, marks: [{ type: 'link', attrs: { href: url, target: '_blank' } }] }).run()
         showSuccessToast(`${file.name} 已插入`)
       } catch (error) {
         showFailToast(error instanceof Error ? error.message : `${file.name} 上传失败`)
@@ -416,15 +527,6 @@ async function onAttachmentFileChange(event: Event): Promise<void> {
     uploading.value = false
     uploadProgress.value = 0
   }
-}
-
-function selectLibraryImage(attachment: HaloAttachment, url: string): void {
-  if (!attachment.spec.mediaType?.startsWith('image/')) {
-    showFailToast('请选择图片附件')
-    return
-  }
-  setImageBlock(url, attachment.spec.displayName || attachment.metadata.name)
-  showAttachmentLibrary.value = false
 }
 
 async function saveToHalo(): Promise<void> {

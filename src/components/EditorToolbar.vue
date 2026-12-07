@@ -7,31 +7,95 @@
       <van-loading size="14" /> 正在上传 {{ uploadProgress }}%
     </div>
 
-    <div class="no-scrollbar mx-auto flex h-[60px] max-w-3xl items-center gap-0 overflow-x-auto px-2 sm:gap-1">
-      <button type="button" class="toolbar-button min-w-[52px] gap-0.5" :class="{ 'toolbar-active': state.heading > 0 }" aria-label="选择标题级别" title="标题" @mousedown.prevent @click="showHeadings = true">
-        <Heading :size="20" stroke-width="1.9" />
+    <div class="no-scrollbar mx-auto flex h-[58px] max-w-4xl items-center gap-0 overflow-x-auto px-2 md:h-auto md:flex-wrap md:overflow-visible md:py-1.5">
+      <button type="button" class="toolbar-button" aria-label="撤回" title="撤回" :disabled="!state.canUndo" @mousedown.prevent @click="emit('command', 'undo')"><Undo2 :size="19" /></button>
+      <button type="button" class="toolbar-button" aria-label="重做" title="重做" :disabled="!state.canRedo" @mousedown.prevent @click="emit('command', 'redo')"><Redo2 :size="19" /></button>
+      <span class="toolbar-divider" />
+
+      <button type="button" class="toolbar-button toolbar-wide" :class="{ 'toolbar-active': state.heading > 0 }" aria-label="选择标题级别" title="标题" @mousedown.prevent @click="showHeadings = true">
+        <Heading :size="19" stroke-width="1.9" />
         <span class="text-[9px] font-semibold">{{ state.heading ? `H${state.heading}` : '正文' }}</span>
       </button>
-      <template v-for="button in buttons" :key="button.command">
-        <span v-if="button.divider" class="toolbar-divider" />
-        <button
-          type="button"
-          class="toolbar-button"
-          :class="{ 'toolbar-active': button.active }"
-          :aria-label="button.label"
-          :aria-pressed="button.active"
-          :title="button.label"
-          :disabled="(uploading && (button.command === 'image' || button.command === 'attachment')) || (button.command === 'undo' && !state.canUndo) || (button.command === 'redo' && !state.canRedo)"
-          @mousedown.prevent
-          @click="onCommand(button.command)"
-        >
-          <component :is="button.icon" :size="20" :stroke-width="button.active ? 2.2 : 1.8" />
-        </button>
-      </template>
+      <span class="toolbar-divider" />
+
+      <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.bold }" aria-label="加粗" :aria-pressed="state.bold" title="加粗" @mousedown.prevent @click="emit('command', 'bold')"><Bold :size="19" stroke-width="2.1" /></button>
+      <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.italic }" aria-label="倾斜" :aria-pressed="state.italic" title="倾斜" @mousedown.prevent @click="emit('command', 'italic')"><Italic :size="19" stroke-width="2.1" /></button>
+      <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.underline }" aria-label="下划线" :aria-pressed="state.underline" title="下划线" @mousedown.prevent @click="emit('command', 'underline')"><Underline :size="19" stroke-width="2.1" /></button>
+      <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.strike }" aria-label="删除线" :aria-pressed="state.strike" title="删除线" @mousedown.prevent @click="emit('command', 'strike')"><Strikethrough :size="19" stroke-width="2.1" /></button>
+      <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.highlight }" aria-label="高亮" :aria-pressed="state.highlight" title="高亮" @mousedown.prevent @click="emit('command', 'highlight')"><Highlighter :size="19" /></button>
+      <span class="toolbar-divider" />
+
+      <button type="button" class="toolbar-button" aria-label="字体颜色" title="字体颜色" @mousedown.prevent @click="showColors = true">
+        <Palette :size="19" />
+        <span class="mt-0.5 h-1 w-4 rounded-full" :style="{ backgroundColor: state.color || '#18181b' }" />
+      </button>
+      <button type="button" class="toolbar-button toolbar-wide" aria-label="字体大小" title="字体大小" @mousedown.prevent @click="showFontSizes = true">
+        <Type :size="18" />
+        <span class="text-[9px] font-semibold">{{ state.fontSize || '字号' }}</span>
+      </button>
+      <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.superscript }" aria-label="上标" :aria-pressed="state.superscript" title="上标" @mousedown.prevent @click="emit('command', 'superscript')"><Superscript :size="19" /></button>
+      <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.subscript }" aria-label="下标" :aria-pressed="state.subscript" title="下标" @mousedown.prevent @click="emit('command', 'subscript')"><Subscript :size="19" /></button>
+      <button type="button" class="toolbar-button toolbar-wide" aria-label="行高" title="行高" @mousedown.prevent @click="showLineHeights = true">
+        <Rows3 :size="18" />
+        <span class="text-[9px] font-semibold">{{ state.lineHeight || '行高' }}</span>
+      </button>
+      <span class="toolbar-divider" />
+
+      <button type="button" class="toolbar-button" aria-label="清除格式" title="清除格式" @mousedown.prevent @click="emit('command', 'clear')"><RemoveFormatting :size="19" /></button>
+      <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.formatPainter }" aria-label="格式刷" :aria-pressed="state.formatPainter" title="格式刷：复制当前格式后选中目标文字" @mousedown.prevent @click="emit('command', 'formatPainter')"><Paintbrush :size="19" /></button>
+      <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.link }" aria-label="链接" :aria-pressed="state.link" title="链接" @mousedown.prevent @click="emit('command', 'link')"><Link2 :size="19" /></button>
+      <span class="toolbar-divider" />
+
+      <button type="button" class="toolbar-button toolbar-wide" :class="{ 'toolbar-active': state.bulletList || state.orderedList || state.taskList }" aria-label="列表" title="列表" @mousedown.prevent @click="showLists = true">
+        <List :size="19" />
+        <ChevronDown :size="11" class="text-zinc-400" />
+      </button>
+      <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.quote }" aria-label="引用块" :aria-pressed="state.quote" title="引用块" @mousedown.prevent @click="emit('command', 'quote')"><TextQuote :size="19" /></button>
+      <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.codeBlock }" aria-label="代码块" :aria-pressed="state.codeBlock" title="代码块" @mousedown.prevent @click="emit('command', 'codeBlock')"><SquareCode :size="19" /></button>
+      <button type="button" class="toolbar-button toolbar-wide" :class="{ 'toolbar-active': state.alignLeft || state.alignCenter || state.alignRight || state.alignJustify }" aria-label="对齐方式" title="对齐方式" @mousedown.prevent @click="showAlignments = true">
+        <component :is="alignmentIcon" :size="19" />
+        <ChevronDown :size="11" class="text-zinc-400" />
+      </button>
+      <span class="toolbar-divider" />
+
+      <button type="button" class="toolbar-button" aria-label="插入图片" title="插入图片块" :disabled="uploading" @mousedown.prevent @click="emit('command', 'image')"><ImagePlus :size="19" /></button>
+      <button type="button" class="toolbar-button toolbar-wide" aria-label="插入媒体" title="音频、视频、图片集与嵌入网页" :disabled="uploading" @mousedown.prevent @click="showMedia = true">
+        <Clapperboard :size="19" />
+        <ChevronDown :size="11" class="text-zinc-400" />
+      </button>
+      <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.table }" :aria-label="state.table ? '表格操作' : '插入表格'" :title="state.table ? '表格操作' : '插入表格'" @mousedown.prevent @click="onTable"><Table2 :size="19" /></button>
+      <button type="button" class="toolbar-button" aria-label="分割线" title="分割线" @mousedown.prevent @click="emit('command', 'horizontalRule')"><Minus :size="19" /></button>
     </div>
 
     <van-action-sheet v-model:show="showHeadings" :actions="headingActions" cancel-text="取消" close-on-click-action title="标题级别" teleport="body" @select="onHeadingSelect" />
+    <van-action-sheet v-model:show="showLists" :actions="listActions" cancel-text="取消" close-on-click-action title="列表" teleport="body" @select="onListSelect" />
+    <van-action-sheet v-model:show="showAlignments" :actions="alignmentActions" cancel-text="取消" close-on-click-action title="对齐方式" teleport="body" @select="onAlignmentSelect" />
+    <van-action-sheet v-model:show="showFontSizes" :actions="fontSizeActions" cancel-text="取消" close-on-click-action title="字体大小" teleport="body" @select="onFontSizeSelect" />
+    <van-action-sheet v-model:show="showLineHeights" :actions="lineHeightActions" cancel-text="取消" close-on-click-action title="行高" teleport="body" @select="onLineHeightSelect" />
+    <van-action-sheet v-model:show="showMedia" :actions="mediaActions" cancel-text="取消" close-on-click-action title="插入内容" teleport="body" @select="onMediaSelect" />
     <van-action-sheet v-model:show="showTableActions" :actions="tableActions" cancel-text="取消" close-on-click-action title="表格操作" teleport="body" @select="onTableAction" />
+
+    <van-popup v-model:show="showColors" position="bottom" round teleport="body">
+      <div class="p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        <div class="mb-4 flex items-center justify-between">
+          <h2 class="text-base font-semibold">字体颜色</h2>
+          <button type="button" class="flex h-9 items-center rounded-lg border border-zinc-200 px-3 text-xs text-zinc-500" @mousedown.prevent @click="chooseColor('')">恢复默认</button>
+        </div>
+        <div class="grid grid-cols-6 gap-2 sm:grid-cols-8">
+          <button
+            v-for="color in colors"
+            :key="color"
+            type="button"
+            class="h-10 rounded-xl border-2 transition hover:scale-105"
+            :class="state.color === color ? 'border-zinc-900' : 'border-zinc-200'"
+            :style="{ backgroundColor: color }"
+            :aria-label="`颜色 ${color}`"
+            @mousedown.prevent
+            @click="chooseColor(color)"
+          />
+        </div>
+      </div>
+    </van-popup>
   </div>
 </template>
 
@@ -39,14 +103,14 @@
 import { computed, ref, type Component } from 'vue'
 import type { ActionSheetAction } from 'vant'
 import {
-  AlignCenter, AlignLeft, AlignRight, Bold, Code, Heading, Highlighter, ImagePlus,
-  Italic, Link2, List, ListChecks, ListOrdered, Minus, Paperclip, Redo2, RemoveFormatting,
-  SquareCode, Strikethrough, Table2, TextQuote, Underline, Undo2,
+  AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, ChevronDown, Clapperboard, Heading,
+  Highlighter, ImagePlus, Italic, Link2, List, Minus, Paintbrush, Palette, Redo2,
+  RemoveFormatting, Rows3, SquareCode, Strikethrough, Subscript, Superscript, Table2,
+  TextQuote, Type, Underline, Undo2,
 } from 'lucide-vue-next'
 import type { EditorCommand, EditorToolbarState } from '../types'
 
 type WriterAction = ActionSheetAction & { value: string | number }
-type ToolbarButton = { command: EditorCommand; label: string; icon: Component; active: boolean; divider?: boolean }
 
 const props = defineProps<{
   state: EditorToolbarState
@@ -57,35 +121,30 @@ const props = defineProps<{
 const emit = defineEmits<{
   heading: [level: number]
   command: [command: EditorCommand]
+  'font-size': [size: string]
+  'line-height': [value: string]
+  color: [value: string]
 }>()
 
 const showHeadings = ref(false)
+const showLists = ref(false)
+const showAlignments = ref(false)
+const showFontSizes = ref(false)
+const showLineHeights = ref(false)
+const showMedia = ref(false)
 const showTableActions = ref(false)
+const showColors = ref(false)
 
-const buttons = computed<ToolbarButton[]>(() => [
-  { command: 'bold', label: '加粗', icon: Bold, active: props.state.bold },
-  { command: 'italic', label: '倾斜', icon: Italic, active: props.state.italic },
-  { command: 'strike', label: '删除线', icon: Strikethrough, active: props.state.strike },
-  { command: 'underline', label: '下划线', icon: Underline, active: props.state.underline },
-  { command: 'highlight', label: '高亮', icon: Highlighter, active: props.state.highlight },
-  { command: 'inlineCode', label: '行内代码', icon: Code, active: props.state.inlineCode },
-  { command: 'link', label: '链接', icon: Link2, active: props.state.link },
-  { command: 'bulletList', label: '无序列表', icon: List, active: props.state.bulletList, divider: true },
-  { command: 'orderedList', label: '有序列表', icon: ListOrdered, active: props.state.orderedList },
-  { command: 'taskList', label: '任务列表', icon: ListChecks, active: props.state.taskList },
-  { command: 'quote', label: '引用块', icon: TextQuote, active: props.state.quote },
-  { command: 'codeBlock', label: '代码块', icon: SquareCode, active: props.state.codeBlock },
-  { command: 'alignLeft', label: '左对齐', icon: AlignLeft, active: props.state.alignLeft, divider: true },
-  { command: 'alignCenter', label: '居中对齐', icon: AlignCenter, active: props.state.alignCenter },
-  { command: 'alignRight', label: '右对齐', icon: AlignRight, active: props.state.alignRight },
-  { command: 'image', label: '插入图片块', icon: ImagePlus, active: false, divider: true },
-  { command: 'attachment', label: '上传附件', icon: Paperclip, active: false },
-  { command: 'table', label: props.state.table ? '表格操作' : '插入表格', icon: Table2, active: props.state.table },
-  { command: 'horizontalRule', label: '分割线', icon: Minus, active: false },
-  { command: 'clear', label: '清除格式', icon: RemoveFormatting, active: false },
-  { command: 'undo', label: '撤回', icon: Undo2, active: false, divider: true },
-  { command: 'redo', label: '重做', icon: Redo2, active: false },
-])
+const colors = ['#18181b', '#71717a', '#dc2626', '#ea580c', '#d97706', '#16a34a', '#0d9488', '#2563eb', '#4f46e5', '#9333ea', '#db2777', '#fafafa']
+const fontSizes = ['12px', '14px', '16px', '18px', '20px', '24px', '28px', '32px']
+const lineHeights = ['1', '1.15', '1.5', '1.75', '2', '2.5']
+
+const alignmentIcon = computed<Component>(() => {
+  if (props.state.alignCenter) return AlignCenter
+  if (props.state.alignRight) return AlignRight
+  if (props.state.alignJustify) return AlignJustify
+  return AlignLeft
+})
 
 const headingActions = computed<WriterAction[]>(() => [
   { name: '正文', value: 0, className: props.state.heading === 0 ? 'is-active' : '' },
@@ -95,6 +154,45 @@ const headingActions = computed<WriterAction[]>(() => [
     className: props.state.heading === index + 1 ? 'is-active' : '',
   })),
 ])
+
+const listActions = computed<WriterAction[]>(() => [
+  { name: '无序列表', value: 'bulletList', className: props.state.bulletList ? 'is-active' : '' },
+  { name: '有序列表', value: 'orderedList', className: props.state.orderedList ? 'is-active' : '' },
+  { name: '任务列表', value: 'taskList', className: props.state.taskList ? 'is-active' : '' },
+])
+
+const alignmentActions = computed<WriterAction[]>(() => [
+  { name: '左对齐', value: 'alignLeft', className: props.state.alignLeft ? 'is-active' : '' },
+  { name: '居中对齐', value: 'alignCenter', className: props.state.alignCenter ? 'is-active' : '' },
+  { name: '右对齐', value: 'alignRight', className: props.state.alignRight ? 'is-active' : '' },
+  { name: '两端对齐', value: 'alignJustify', className: props.state.alignJustify ? 'is-active' : '' },
+])
+
+const fontSizeActions = computed<WriterAction[]>(() => [
+  ...fontSizes.map((size) => ({
+    name: size,
+    value: size,
+    className: props.state.fontSize === size ? 'is-active' : '',
+  })),
+  { name: '默认字号', value: '' },
+])
+
+const lineHeightActions = computed<WriterAction[]>(() => [
+  ...lineHeights.map((value) => ({
+    name: `行高 ${value}`,
+    value,
+    className: props.state.lineHeight === value ? 'is-active' : '',
+  })),
+  { name: '默认行高', value: '' },
+])
+
+const mediaActions: WriterAction[] = [
+  { name: '音频', value: 'audio' },
+  { name: '视频', value: 'video' },
+  { name: '图片集', value: 'gallery' },
+  { name: '嵌入网页', value: 'embed' },
+  { name: '上传附件', value: 'attachment' },
+]
 
 const tableActions: WriterAction[] = [
   { name: '在上方插入行', value: 'addRowBefore' },
@@ -106,26 +204,52 @@ const tableActions: WriterAction[] = [
   { name: '删除表格', value: 'deleteTable', color: '#dc2626' },
 ]
 
-function onCommand(command: EditorCommand): void {
-  if (command === 'table' && props.state.table) {
-    showTableActions.value = true
-    return
-  }
-  emit('command', command)
-}
-
 function onHeadingSelect(action: ActionSheetAction): void {
   emit('heading', Number((action as WriterAction).value))
+}
+
+function onListSelect(action: ActionSheetAction): void {
+  emit('command', (action as WriterAction).value as EditorCommand)
+}
+
+function onAlignmentSelect(action: ActionSheetAction): void {
+  emit('command', (action as WriterAction).value as EditorCommand)
+}
+
+function onFontSizeSelect(action: ActionSheetAction): void {
+  emit('font-size', String((action as WriterAction).value))
+}
+
+function onLineHeightSelect(action: ActionSheetAction): void {
+  emit('line-height', String((action as WriterAction).value))
+}
+
+function onMediaSelect(action: ActionSheetAction): void {
+  emit('command', (action as WriterAction).value as EditorCommand)
+}
+
+function onTable(): void {
+  if (props.state.table) showTableActions.value = true
+  else emit('command', 'table')
 }
 
 function onTableAction(action: ActionSheetAction): void {
   emit('command', (action as WriterAction).value as EditorCommand)
 }
+
+function chooseColor(color: string): void {
+  emit('color', color)
+  showColors.value = false
+}
 </script>
 
 <style scoped>
 .toolbar-button {
-  @apply flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-30;
+  @apply flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-30;
+}
+
+.toolbar-wide {
+  @apply w-auto min-w-11 gap-0.5 px-2;
 }
 
 .toolbar-active {

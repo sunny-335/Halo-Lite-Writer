@@ -1,0 +1,125 @@
+<template>
+  <NodeViewWrapper as="figure" class="media-block" :class="{ 'ProseMirror-selectednode': selected }">
+    <div v-if="isEmbed" class="rounded-xl border border-zinc-200 bg-white p-2">
+      <div class="flex flex-wrap items-center gap-2" contenteditable="false">
+        <input
+          :value="draftUrl"
+          class="h-9 min-w-0 flex-1 rounded-lg border border-zinc-200 px-3 text-xs outline-none focus:border-zinc-500"
+          placeholder="粘贴可嵌入的网页地址，如 https://www.youtube.com/embed/…"
+          aria-label="嵌入网页地址"
+          @input="draftUrl = ($event.target as HTMLInputElement).value"
+          @keydown.enter.prevent="applyEmbed"
+        />
+        <button type="button" class="media-action media-action-primary" @click="applyEmbed">嵌入</button>
+        <button v-if="node.attrs.src" type="button" class="media-action text-red-500" @click="deleteNode">删除</button>
+      </div>
+      <div v-if="node.attrs.src" class="mt-2 overflow-hidden rounded-lg border border-zinc-100 bg-zinc-50">
+        <iframe :src="node.attrs.src" :height="node.attrs.height || 480" class="w-full border-0" loading="lazy" referrerpolicy="no-referrer" allowfullscreen />
+      </div>
+      <p v-else class="mt-2 rounded-lg bg-zinc-50 px-3 py-4 text-center text-xs text-zinc-400">输入地址后点击嵌入，支持 YouTube、Bilibili 等允许 iframe 的页面。</p>
+    </div>
+
+    <div v-else class="overflow-hidden rounded-xl border border-zinc-200 bg-white">
+      <div v-if="node.attrs.src" class="relative bg-zinc-50 p-2">
+        <audio v-if="isAudio" :src="node.attrs.src" controls preload="metadata" class="w-full" />
+        <video v-else :src="node.attrs.src" controls preload="metadata" class="max-h-[70vh] w-full rounded-lg bg-black" />
+        <div v-if="uploading" class="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-white/85 text-xs text-zinc-600 backdrop-blur-sm">
+          <van-loading size="18" /> 正在上传 {{ progress }}%
+          <div class="h-1 w-32 overflow-hidden rounded-full bg-zinc-200"><div class="h-full bg-zinc-800 transition-[width]" :style="{ width: `${progress}%` }" /></div>
+        </div>
+      </div>
+      <div v-else class="px-5 py-8 text-center" contenteditable="false">
+        <template v-if="uploading">
+          <van-loading size="22" class="mx-auto" />
+          <p class="mt-3 text-xs text-zinc-500">正在上传 {{ progress }}%</p>
+          <div class="mx-auto mt-2 h-1 w-40 overflow-hidden rounded-full bg-zinc-200"><div class="h-full bg-zinc-800 transition-[width]" :style="{ width: `${progress}%` }" /></div>
+        </template>
+        <template v-else>
+          <component :is="isAudio ? Music : Video" class="mx-auto text-zinc-400" :size="28" stroke-width="1.5" />
+          <p class="mt-3 text-sm font-medium text-zinc-600">{{ isAudio ? '音频块' : '视频块' }}</p>
+          <p class="mt-1 text-xs text-zinc-400">上传后自动插入播放器</p>
+          <button type="button" class="media-action media-action-primary mt-4" @click="upload"><Upload :size="15" /> 上传{{ isAudio ? '音频' : '视频' }}</button>
+        </template>
+      </div>
+      <div v-if="node.attrs.src" class="flex flex-wrap items-center gap-2 border-t border-zinc-200 p-2" contenteditable="false">
+        <input
+          :value="node.attrs.title"
+          class="h-9 min-w-0 flex-1 rounded-lg border border-zinc-200 px-3 text-xs outline-none focus:border-zinc-500"
+          :placeholder="isAudio ? '音频标题/说明' : '视频标题/说明'"
+          aria-label="媒体说明"
+          @change="updateTitle"
+        />
+        <button type="button" class="media-action" :disabled="uploading" @click="upload">替换</button>
+        <button type="button" class="media-action text-red-500" @click="deleteNode">删除</button>
+      </div>
+    </div>
+  </NodeViewWrapper>
+</template>
+
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { NodeViewWrapper, nodeViewProps } from '@tiptap/vue-3'
+import { showFailToast } from 'vant'
+import { Music, Upload, Video } from 'lucide-vue-next'
+import { pickFiles } from '../lib/picker'
+import { uploadAttachment } from '../lib/uploader'
+import { useSettingsStore } from '../stores/settings'
+
+const props = defineProps(nodeViewProps)
+const settings = useSettingsStore()
+const uploading = ref(false)
+const progress = ref(0)
+const draftUrl = ref(String(props.node.attrs.src ?? ''))
+
+const isEmbed = computed(() => props.node.type.name === 'embedBlock')
+const isAudio = computed(() => props.node.type.name === 'audioBlock')
+const selected = computed(() => false)
+
+function updateTitle(event: Event): void {
+  props.updateAttributes({ title: (event.target as HTMLInputElement).value })
+}
+
+function applyEmbed(): void {
+  const value = draftUrl.value.trim()
+  if (!/^https?:\/\//i.test(value)) {
+    showFailToast('请输入以 http:// 或 https:// 开头的地址')
+    return
+  }
+  props.updateAttributes({ src: value })
+}
+
+async function upload(): Promise<void> {
+  if (!settings.isConfigured) {
+    showFailToast('请先在设置中配置 Halo 连接')
+    return
+  }
+  const accept = isAudio.value ? 'audio/*' : 'video/*'
+  const [file] = await pickFiles(accept)
+  if (!file) return
+  uploading.value = true
+  progress.value = 0
+  try {
+    const url = await uploadAttachment(file, settings.config, (value) => { progress.value = value })
+    props.updateAttributes({ src: url, title: props.node.attrs.title || file.name })
+  } catch (error) {
+    showFailToast(error instanceof Error ? error.message : '上传失败')
+  } finally {
+    uploading.value = false
+    progress.value = 0
+  }
+}
+</script>
+
+<style scoped>
+.media-block {
+  margin: 1.5em 0;
+}
+
+.media-action {
+  @apply flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-600 transition hover:bg-zinc-100 disabled:opacity-40;
+}
+
+.media-action-primary {
+  @apply border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-700;
+}
+</style>
