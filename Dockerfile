@@ -1,4 +1,5 @@
-FROM node:22-alpine AS build
+# 构建阶段固定使用宿主机构建平台，避免 arm64 在 QEMU 模拟下执行 npm ci 卡死。
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build
 WORKDIR /app
 
 COPY package.json package-lock.json ./
