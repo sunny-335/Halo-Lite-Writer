@@ -89,6 +89,7 @@ import PatDialog from './components/PatDialog.vue'
 import { useAuthStore } from './stores/auth'
 import { useDraftStore } from './stores/drafts'
 import { useSettingsStore } from './stores/settings'
+import { dialogConfirmColor } from './stores/theme'
 import { hasDraftContent } from './lib/utils'
 
 const navigation = [
@@ -125,7 +126,7 @@ async function logout(): Promise<void> {
       message: '本机会立即清除内存中的令牌，加密令牌仍保留在服务器数据库中，下次登录同一账号可自动获取。',
       confirmButtonText: '退出登录',
       cancelButtonText: '取消',
-      confirmButtonColor: '#18181b',
+      confirmButtonColor: dialogConfirmColor(),
     })
   } catch {
     return
@@ -159,7 +160,7 @@ watch(
         message: `检测到《${recoverable.title || '无标题文章'}》有尚未同步的本地修改。`,
         confirmButtonText: '恢复写作',
         cancelButtonText: '暂不恢复',
-        confirmButtonColor: '#18181b',
+        confirmButtonColor: dialogConfirmColor(),
       })
       await draftsStore.openDraft(recoverable.id)
       await router.push({ name: 'editor', query: { id: recoverable.id } })

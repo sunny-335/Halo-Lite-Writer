@@ -60,8 +60,15 @@ if (typeof window !== 'undefined') {
   }, 60_000)
 }
 
-export const useThemeStore = defineStore('theme', () => {
-  const isDark = computed(() => {
+/**
+ * Vant 确认框的按钮颜色是内联样式，CSS 覆盖不可靠，
+ * 这里按当前主题给出对比度足够的颜色（暗色下必须用浅色文字）。
+ */
+export function dialogConfirmColor(): string {
+  return resolve() ? '#f4f4f5' : '#18181b'
+}
+
+export const useThemeStore = defineStore('theme', () => {  const isDark = computed(() => {
     void systemDark.value
     void hour.value
     return resolve()

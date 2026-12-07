@@ -147,6 +147,7 @@ import { useSettingsStore } from '../stores/settings'
 import { fetchTaxonomies } from '../lib/halo'
 import { uploadAttachment } from '../lib/uploader'
 import { matchesShortcut, SHORTCUT_DEFINITIONS } from '../lib/shortcuts'
+import { dialogConfirmColor } from '../stores/theme'
 import { flushAccountPush } from '../lib/accountSync'
 
 const route = useRoute()
@@ -850,7 +851,7 @@ async function publish(): Promise<void> {
     return
   }
   try {
-    await showConfirmDialog({ title: '发布这篇文章？', message: '文章将按当前文章设置同步并发布到 Halo。', confirmButtonText: '确认发布', cancelButtonText: '继续编辑', confirmButtonColor: '#18181b' })
+    await showConfirmDialog({ title: '发布这篇文章？', message: '文章将按当前文章设置同步并发布到 Halo。', confirmButtonText: '确认发布', cancelButtonText: '继续编辑', confirmButtonColor: dialogConfirmColor() })
   } catch {
     return
   }

@@ -427,9 +427,11 @@ html.dark {
   --van-button-primary-color: #18181b;
   --van-button-default-background: #1f1f24;
   --van-field-input-text-color: #e4e4e7;
-  --van-field-placeholder-text-color: #52525b;
+  --van-field-placeholder-text-color: #87878f;
   --van-popup-background: #17171a;
   --van-overlay-background: rgba(0, 0, 0, 0.7);
+  --van-dialog-background: #17171a;
+  --van-dialog-has-title-message-text-color: #a1a1aa;
 }
 
 html.dark body {
@@ -445,7 +447,7 @@ html.dark textarea {
 
 html.dark input::placeholder,
 html.dark textarea::placeholder {
-  color: #52525b;
+  color: #87878f;
 }
 
 /* 表面色 */
@@ -467,16 +469,24 @@ html.dark .bg-zinc-200\/60,
 html.dark .bg-zinc-200\/70 { background-color: #26262b !important; }
 html.dark .bg-zinc-900,
 html.dark .bg-zinc-900.text-white { background-color: #f4f4f5 !important; color: #18181b !important; }
+html.dark .bg-zinc-900 svg { color: #18181b !important; }
+
+/* RouterLink 的 active-class 带 ! 前缀，编译后是 \!text-zinc-900 这类独立选择器，
+   上面的 .text-zinc-900 规则匹配不到，必须单独覆盖。 */
+html.dark .\!bg-zinc-200\/70 { background-color: #2f2f36 !important; }
+html.dark .\!text-zinc-900 { color: #f4f4f5 !important; }
+html.dark .\!text-zinc-900 svg { color: #f4f4f5 !important; }
+html.dark .\!text-red-500 { color: #f87171 !important; }
 html.dark .bg-zinc-950\/95 { background-color: rgba(0, 0, 0, 0.95) !important; }
 
-/* 文字色 */
+/* 文字色：暗色下灰阶必须整体提亮，不能沿用浅色的「越浅越淡」梯度 */
 html.dark .text-zinc-900 { color: #f4f4f5 !important; }
-html.dark .text-zinc-800 { color: #e4e4e7 !important; }
-html.dark .text-zinc-700 { color: #d4d4d8 !important; }
-html.dark .text-zinc-600 { color: #a8a8b3 !important; }
-html.dark .text-zinc-500 { color: #8f8f9a !important; }
-html.dark .text-zinc-400 { color: #71717a !important; }
-html.dark .text-zinc-300 { color: #52525b !important; }
+html.dark .text-zinc-800 { color: #e8e8ec !important; }
+html.dark .text-zinc-700 { color: #d8d8de !important; }
+html.dark .text-zinc-600 { color: #c6c6cf !important; }
+html.dark .text-zinc-500 { color: #aeaeb9 !important; }
+html.dark .text-zinc-400 { color: #9c9ca7 !important; }
+html.dark .text-zinc-300 { color: #87878f !important; }
 
 /* 边框 */
 html.dark .border-zinc-100 { border-color: #26262b !important; }
@@ -564,6 +574,13 @@ html.dark .settings-icon {
 html.dark .van-action-sheet {
   background-color: #17171a;
 }
+
+/* 确认框：按钮文字由组件内联的深色值决定，暗色下统一提亮，避免黑字落在深色面板上 */
+html.dark .van-dialog { background-color: #17171a !important; }
+html.dark .van-dialog__title { color: #f4f4f5 !important; }
+html.dark .van-dialog__message { color: #a1a1aa !important; }
+html.dark .van-dialog .van-button { background-color: transparent !important; }
+html.dark .van-dialog__cancel { color: #aeaeb9 !important; }
 
 html.dark .slash-item-active,
 html.dark .handle-menu-item:hover,

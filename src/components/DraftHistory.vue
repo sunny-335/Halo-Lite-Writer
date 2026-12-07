@@ -50,6 +50,7 @@ import { X } from 'lucide-vue-next'
 import type { Draft, DraftSnapshot } from '../types'
 import { excerpt, formatFullDate } from '../lib/utils'
 import { useDraftStore } from '../stores/drafts'
+import { dialogConfirmColor } from '../stores/theme'
 
 const props = defineProps<{ show: boolean; draftId: string | null }>()
 const emit = defineEmits<{
@@ -78,7 +79,7 @@ async function restore(id: string): Promise<void> {
       message: '当前内容会保留在现有历史记录中，恢复后可再次找回。',
       confirmButtonText: '恢复',
       cancelButtonText: '取消',
-      confirmButtonColor: '#18181b',
+      confirmButtonColor: dialogConfirmColor(),
     })
     const draft = await store.restoreSnapshot(id)
     showSuccessToast('已恢复所选版本')

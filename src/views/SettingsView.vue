@@ -123,7 +123,7 @@ import { fetchStoragePolicies, testConnection } from '../lib/halo'
 import { DEFAULT_SHORTCUTS, SHORTCUT_DEFINITIONS, shortcutFromEvent } from '../lib/shortcuts'
 import { useAuthStore } from '../stores/auth'
 import { useSettingsStore } from '../stores/settings'
-import { useThemeStore, type ThemeMode } from '../stores/theme'
+import { useThemeStore, type ThemeMode, dialogConfirmColor } from '../stores/theme'
 import PatDialog from '../components/PatDialog.vue'
 
 const router = useRouter()
@@ -245,7 +245,7 @@ async function logout(): Promise<void> {
       title: '退出登录？',
       message: '下次登录同一账号时会自动从服务器获取加密令牌。',
       confirmButtonText: '退出登录',
-      confirmButtonColor: '#18181b',
+      confirmButtonColor: dialogConfirmColor(),
     })
   } catch {
     return
