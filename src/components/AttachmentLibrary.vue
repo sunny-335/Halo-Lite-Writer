@@ -1,0 +1,221 @@
+<template>
+  <section class="flex min-h-0 flex-1 flex-col">
+    <div class="flex flex-wrap items-center gap-2 border-b border-zinc-100 bg-white px-4 py-3 md:px-6">
+      <div class="flex h-10 min-w-48 flex-1 items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-3 focus-within:border-zinc-400">
+        <Search :size="16" class="shrink-0 text-zinc-400" />
+        <input v-model="keyword" class="min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder="搜索附件" @keyup.enter="reload" />
+        <button v-if="keyword" type="button" aria-label="清空搜索" @click="keyword = ''; reload()"><X :size="15" class="text-zinc-400" /></button>
+      </div>
+      <button type="button" class="attachment-button" :disabled="loading" @click="reload"><RefreshCw :size="16" :class="{ 'animate-spin': loading }" /> 刷新</button>
+      <button type="button" class="attachment-button attachment-button-primary" :disabled="uploading" @click="openUpload"><Upload :size="16" /> 上传</button>
+    </div>
+    <div v-if="uploading" class="h-1 shrink-0 bg-zinc-100">
+      <div class="h-full bg-zinc-800 transition-[width]" :style="{ width: `${uploadProgress}%` }" />
+    </div>
+
+    <div class="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
+      <van-empty v-if="!settings.isConfigured" image-size="88" description="请先在设置中配置 Halo 连接" />
+      <div v-else-if="loading" class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        <van-skeleton v-for="index in 8" :key="index" class="rounded-xl border border-zinc-200 bg-white p-3"><template #template><div class="aspect-square rounded-lg bg-zinc-100" /></template></van-skeleton>
+      </div>
+      <van-empty v-else-if="attachments.length === 0" image-size="88" :description="imagesOnly ? '附件库中还没有图片' : '附件库中还没有文件'" />
+      <template v-else>
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+          <article
+            v-for="attachment in attachments"
+            :key="attachment.metadata.name"
+            class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition hover:border-zinc-400"
+            :class="{ 'cursor-pointer': selectable }"
+            @click="selectable && select(attachment)"
+          >
+            <div class="relative flex aspect-square items-center justify-center overflow-hidden bg-zinc-100">
+              <img v-if="isImage(attachment) && urlOf(attachment)" :src="thumbnailOf(attachment)" :alt="nameOf(attachment)" loading="lazy" class="h-full w-full object-cover transition group-hover:scale-[1.02]" />
+              <FileText v-else :size="38" stroke-width="1.3" class="text-zinc-300" />
+              <span v-if="selectable" class="absolute inset-x-3 bottom-3 flex h-9 items-center justify-center rounded-lg bg-zinc-900/90 text-xs font-medium text-white opacity-100 sm:opacity-0 sm:transition sm:group-hover:opacity-100">选择此图片</span>
+            </div>
+            <div class="p-3">
+              <p class="truncate text-xs font-medium text-zinc-700" :title="nameOf(attachment)">{{ nameOf(attachment) }}</p>
+              <p class="mt-1 text-[10px] text-zinc-400">{{ formatSize(attachment.spec.size) }} · {{ attachment.spec.mediaType || '文件' }}</p>
+              <div v-if="!selectable" class="mt-3 flex items-center gap-1">
+                <a v-if="urlOf(attachment)" :href="urlOf(attachment)" target="_blank" rel="noopener" class="card-action" title="打开附件"><ExternalLink :size="14" /></a>
+                <button type="button" class="card-action" title="复制链接" @click.stop="copyUrl(attachment)"><Copy :size="14" /></button>
+                <button type="button" class="card-action ml-auto text-red-500" title="删除附件" @click.stop="remove(attachment)"><Trash2 :size="14" /></button>
+              </div>
+            </div>
+          </article>
+        </div>
+        <button v-if="hasNext" type="button" class="mx-auto mt-6 flex h-10 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-5 text-xs text-zinc-600 disabled:opacity-40" :disabled="loadingMore" @click="loadMore">
+          <van-loading v-if="loadingMore" size="14" /> {{ loadingMore ? '加载中…' : '加载更多' }}
+        </button>
+      </template>
+    </div>
+
+    <input ref="fileInput" type="file" multiple class="hidden" :accept="imagesOnly ? 'image/*' : undefined" @change="uploadFiles" />
+  </section>
+</template>
+
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
+import { Copy, ExternalLink, FileText, RefreshCw, Search, Trash2, Upload, X } from 'lucide-vue-next'
+import type { HaloAttachment } from '../types'
+import { deleteAttachment, fetchAttachments } from '../lib/halo'
+import { uploadAttachment } from '../lib/uploader'
+import { normalizeSiteUrl } from '../lib/utils'
+import { useSettingsStore } from '../stores/settings'
+
+const props = withDefaults(defineProps<{
+  selectable?: boolean
+  imagesOnly?: boolean
+}>(), { selectable: false, imagesOnly: false })
+
+const emit = defineEmits<{ select: [attachment: HaloAttachment, url: string] }>()
+const settings = useSettingsStore()
+const attachments = ref<HaloAttachment[]>([])
+const keyword = ref('')
+const loading = ref(false)
+const loadingMore = ref(false)
+const uploading = ref(false)
+const uploadProgress = ref(0)
+const hasNext = ref(false)
+const fileInput = ref<HTMLInputElement>()
+let page = 1
+
+function absoluteUrl(url?: string): string {
+  if (!url) return ''
+  return url.startsWith('/') ? `${normalizeSiteUrl(settings.config.siteUrl)}${url}` : url
+}
+
+function urlOf(attachment: HaloAttachment): string {
+  return absoluteUrl(attachment.status?.permalink)
+}
+
+function thumbnailOf(attachment: HaloAttachment): string {
+  return absoluteUrl(attachment.status?.thumbnails?.S || attachment.status?.thumbnails?.M || attachment.status?.permalink)
+}
+
+function nameOf(attachment: HaloAttachment): string {
+  return attachment.spec.displayName || attachment.metadata.name
+}
+
+function isImage(attachment: HaloAttachment): boolean {
+  return attachment.spec.mediaType?.startsWith('image/') ?? false
+}
+
+function formatSize(size?: number): string {
+  if (!size) return '0 B'
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${(size / 1024 / 1024).toFixed(1)} MB`
+}
+
+async function reload(): Promise<void> {
+  if (!settings.isConfigured || loading.value) return
+  loading.value = true
+  page = 1
+  try {
+    const result = await fetchAttachments(settings.config, { page, keyword: keyword.value, imagesOnly: props.imagesOnly })
+    attachments.value = result.items ?? []
+    hasNext.value = Boolean(result.hasNext)
+  } catch (error) {
+    showFailToast(error instanceof Error ? error.message : '附件加载失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadMore(): Promise<void> {
+  if (loadingMore.value || !hasNext.value) return
+  loadingMore.value = true
+  try {
+    const result = await fetchAttachments(settings.config, { page: page + 1, keyword: keyword.value, imagesOnly: props.imagesOnly })
+    page += 1
+    attachments.value.push(...(result.items ?? []))
+    hasNext.value = Boolean(result.hasNext)
+  } catch (error) {
+    showFailToast(error instanceof Error ? error.message : '附件加载失败')
+  } finally {
+    loadingMore.value = false
+  }
+}
+
+function openUpload(): void {
+  if (!settings.isConfigured) {
+    showFailToast('请先配置 Halo 连接')
+    return
+  }
+  if (fileInput.value) {
+    fileInput.value.value = ''
+    fileInput.value.click()
+  }
+}
+
+async function uploadFiles(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  if (!files.length) return
+  uploading.value = true
+  try {
+    for (const file of files) {
+      uploadProgress.value = 0
+      await uploadAttachment(file, settings.config, (value) => { uploadProgress.value = value })
+    }
+    showSuccessToast(`已上传 ${files.length} 个附件`)
+    await reload()
+  } catch (error) {
+    showFailToast(error instanceof Error ? error.message : '附件上传失败')
+  } finally {
+    uploading.value = false
+    uploadProgress.value = 0
+  }
+}
+
+function select(attachment: HaloAttachment): void {
+  const url = urlOf(attachment)
+  if (!url) {
+    showFailToast('该附件没有可用链接')
+    return
+  }
+  emit('select', attachment, url)
+}
+
+async function copyUrl(attachment: HaloAttachment): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(urlOf(attachment))
+    showSuccessToast('链接已复制')
+  } catch {
+    showFailToast('复制失败，请打开附件后复制地址')
+  }
+}
+
+async function remove(attachment: HaloAttachment): Promise<void> {
+  try {
+    await showConfirmDialog({
+      title: '删除附件？',
+      message: `将删除“${nameOf(attachment)}”。已引用此附件的文章可能无法显示，且操作不可撤销。`,
+      confirmButtonText: '删除',
+      confirmButtonColor: '#dc2626',
+    })
+    await deleteAttachment(attachment.metadata.name, settings.config)
+    attachments.value = attachments.value.filter((item) => item.metadata.name !== attachment.metadata.name)
+    showSuccessToast('附件已删除')
+  } catch (error) {
+    if (error instanceof Error) showFailToast(error.message)
+  }
+}
+
+onMounted(reload)
+</script>
+
+<style scoped>
+.attachment-button {
+  @apply flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-600 transition hover:bg-zinc-50 disabled:opacity-40;
+}
+.attachment-button-primary {
+  @apply border-zinc-900 bg-zinc-900 text-white hover:bg-zinc-700;
+}
+.card-action {
+  @apply flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900;
+}
+</style>

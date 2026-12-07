@@ -3,8 +3,9 @@ import type {
   HaloListResult,
   HaloPost,
   HaloSettings,
+  HaloStoragePolicy,
+  HaloAttachment,
   HaloTaxonomy,
-  HaloTheme,
   ListedPost,
 } from '../types'
 import { normalizeSiteUrl, slugify, sleep } from './utils'
@@ -161,11 +162,18 @@ function postPayload(draft: Draft, remote?: HaloPost) {
         slug: draft.slug || slugify(draft.title, draft.id),
         categories: draft.categories,
         tags: draft.tags,
+        cover: draft.cover ?? remote?.spec.cover ?? '',
         deleted: false,
         publish: remote?.spec.publish ?? false,
-        allowComment: remote?.spec.allowComment ?? true,
-        visible: remote?.spec.visible ?? 'PUBLIC',
-        excerpt: { autoGenerate: true, raw: '' },
+        publishTime: draft.publishTime || remote?.spec.publishTime,
+        pinned: draft.pinned ?? remote?.spec.pinned ?? false,
+        allowComment: draft.allowComment ?? remote?.spec.allowComment ?? true,
+        visible: draft.visible ?? remote?.spec.visible ?? 'PUBLIC',
+        priority: draft.priority ?? remote?.spec.priority ?? 0,
+        excerpt: {
+          autoGenerate: draft.excerptAutoGenerate ?? remote?.spec.excerpt?.autoGenerate ?? true,
+          raw: draft.excerpt ?? remote?.spec.excerpt?.raw ?? '',
+        },
       },
     },
     content: {
@@ -243,20 +251,30 @@ export async function fetchTaxonomies(settings: HaloSettings): Promise<{
   return { categories: categories.items ?? [], tags: tags.items ?? [] }
 }
 
-export async function fetchActiveTheme(settings: HaloSettings): Promise<HaloTheme> {
-  return haloRequest('/apis/api.console.halo.run/v1alpha1/themes/-/activation', settings)
+export async function fetchStoragePolicies(settings: HaloSettings): Promise<HaloStoragePolicy[]> {
+  const result = await haloRequest<HaloListResult<HaloStoragePolicy>>(
+    '/apis/storage.halo.run/v1alpha1/policies?page=1&size=100',
+    settings,
+  )
+  return result.items ?? []
 }
 
-export async function fetchThemeCss(themeName: string, settings: HaloSettings): Promise<string> {
-  assertConnection(settings)
-  const paths = [
-    `/themes/${encodeURIComponent(themeName)}/assets/main.css`,
-    `/themes/${encodeURIComponent(themeName)}/assets/dist/main.css`,
-  ]
-  for (const path of paths) {
-    const response = await fetch(`${API_BASE}${path}`, { headers: authHeaders(settings) })
-    if (response.ok) return response.text()
-    if (response.status !== 404) throw new HaloApiError(`主题样式加载失败（${response.status}）`, response.status)
-  }
-  throw new HaloApiError('当前主题未提供 main.css，已使用基础预览样式')
+export async function fetchAttachments(
+  settings: HaloSettings,
+  options: { page?: number; size?: number; keyword?: string; imagesOnly?: boolean } = {},
+): Promise<HaloListResult<HaloAttachment>> {
+  const query = new URLSearchParams({
+    page: String(options.page ?? 1),
+    size: String(options.size ?? 60),
+  })
+  query.append('sort', 'metadata.creationTimestamp,desc')
+  if (options.keyword?.trim()) query.set('keyword', options.keyword.trim())
+  if (options.imagesOnly) query.append('accepts', 'image/*')
+  return haloRequest(`/apis/api.console.halo.run/v1alpha1/attachments?${query}`, settings)
+}
+
+export async function deleteAttachment(name: string, settings: HaloSettings): Promise<void> {
+  await haloRequest(`/apis/storage.halo.run/v1alpha1/attachments/${encodeURIComponent(name)}`, settings, {
+    method: 'DELETE',
+  })
 }

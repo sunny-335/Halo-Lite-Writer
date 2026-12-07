@@ -7,6 +7,7 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AttachmentLibrary: typeof import('./components/AttachmentLibrary.vue')['default']
     DraftHistory: typeof import('./components/DraftHistory.vue')['default']
     EditorToolbar: typeof import('./components/EditorToolbar.vue')['default']
     PostSettingsDialog: typeof import('./components/PostSettingsDialog.vue')['default']
@@ -20,5 +21,6 @@ declare module 'vue' {
     VanLoading: typeof import('vant/es')['Loading']
     VanPopup: typeof import('vant/es')['Popup']
     VanSkeleton: typeof import('vant/es')['Skeleton']
+    VanSwitch: typeof import('vant/es')['Switch']
   }
 }

@@ -3,80 +3,58 @@
     <header class="flex h-16 shrink-0 items-center justify-between border-b border-zinc-100 px-3 md:px-6">
       <div class="flex min-w-0 items-center gap-3 pl-1">
         <div class="min-w-0">
-          <div class="flex items-center gap-2">
-            <h1 class="text-sm font-semibold">写作</h1>
-            <SyncStatus v-if="draft" :status="draft.syncStatus" class="hidden sm:inline-flex" />
-          </div>
+          <div class="flex items-center gap-2"><h1 class="text-sm font-semibold">写作</h1><SyncStatus v-if="draft" :status="draft.syncStatus" class="hidden sm:inline-flex" /></div>
           <p class="mt-0.5 truncate text-[10px] text-zinc-400">{{ saveLabel }}</p>
         </div>
       </div>
       <div class="flex shrink-0 items-center gap-1">
-        <button type="button" class="header-icon" aria-label="文章设置" title="文章设置" @click="showPostSettings = true">
-          <Settings2 :size="19" stroke-width="1.8" />
-        </button>
-        <button type="button" class="header-icon md:!w-auto md:gap-2 md:px-3" aria-label="保存到 Halo" title="保存到 Halo" :disabled="draft?.syncStatus === 'syncing'" @click="saveToHalo">
-          <CloudUpload :size="19" stroke-width="1.8" />
-          <span class="hidden text-xs font-medium md:inline">保存</span>
-        </button>
-        <button
-          type="button"
-          class="ml-1 h-10 rounded-xl bg-zinc-900 px-4 text-xs font-medium text-white shadow-sm transition hover:bg-zinc-700 disabled:opacity-40"
-          :disabled="draft?.syncStatus === 'syncing'"
-          @click="publish"
-        >
-          发布
-        </button>
+        <button type="button" class="header-icon" aria-label="文章设置" title="文章设置" @click="showPostSettings = true"><Settings2 :size="19" stroke-width="1.8" /></button>
+        <button type="button" class="header-icon md:!w-auto md:gap-2 md:px-3" aria-label="保存到 Halo" title="保存到 Halo" :disabled="draft?.syncStatus === 'syncing'" @click="saveToHalo"><CloudUpload :size="19" stroke-width="1.8" /><span class="hidden text-xs font-medium md:inline">保存</span></button>
+        <button type="button" class="ml-1 h-10 rounded-xl bg-zinc-900 px-4 text-xs font-medium text-white shadow-sm transition hover:bg-zinc-700 disabled:opacity-40" :disabled="draft?.syncStatus === 'syncing'" @click="publish">发布</button>
       </div>
     </header>
 
     <div ref="scrollContainer" class="min-h-0 flex-1 overflow-y-auto overscroll-contain" @scroll.passive="onScroll">
       <div class="mx-auto min-h-full w-full max-w-[780px] px-5 pb-20 pt-8 md:px-10 md:pt-12">
-        <input
-          v-if="draft"
-          v-model="draft.title"
-          class="mb-7 w-full border-0 bg-transparent text-[32px] font-semibold leading-tight tracking-[-0.035em] text-zinc-900 outline-none placeholder:text-zinc-300 md:text-[40px]"
-          placeholder="无标题文章"
-          aria-label="文章标题"
-          @input="onDirty"
-        />
+        <input v-if="draft" v-model="draft.title" class="mb-7 w-full border-0 bg-transparent text-[32px] font-semibold leading-tight tracking-[-0.035em] text-zinc-900 outline-none placeholder:text-zinc-300 md:text-[40px]" placeholder="无标题文章" aria-label="文章标题" @input="onDirty" />
         <div class="relative writer-editor">
-          <span v-if="isEmpty" class="pointer-events-none absolute left-0 top-0 text-[17px] leading-[1.85] text-zinc-300">
-            开始书写，内容会自动保存在本机…
-          </span>
+          <span v-if="isEmpty" class="pointer-events-none absolute left-0 top-0 text-[17px] leading-[1.85] text-zinc-300">开始书写，内容会自动保存在本机…</span>
           <EditorContent :editor="editor" class="min-h-[45vh]" />
         </div>
-        <div class="mt-12 border-t border-zinc-100 pt-4 text-[11px] text-zinc-400">
-          {{ characterCount }} 字 · 离线自动保存
-        </div>
+        <div class="mt-12 border-t border-zinc-100 pt-4 text-[11px] text-zinc-400">{{ characterCount }} 字 · 离线自动保存</div>
       </div>
     </div>
 
-    <EditorToolbar
-      :state="toolbarState"
-      :uploading="uploading"
-      :upload-progress="uploadProgress"
-      @heading="setHeading"
-      @bold="runCommand('toggleBold')"
-      @italic="runCommand('toggleItalic')"
-      @image="chooseImage"
-      @attachment="attachmentInput?.click()"
-      @undo="runCommand('undo')"
-      @redo="runCommand('redo')"
-    />
+    <EditorToolbar :state="toolbarState" :uploading="uploading" :upload-progress="uploadProgress" @heading="setHeading" @command="runCommand" />
 
-    <input ref="libraryInput" type="file" accept="image/*" multiple class="hidden" @change="onFileChange($event, true)" />
-    <input ref="cameraInput" type="file" accept="image/*" capture="environment" class="hidden" @change="onFileChange($event, true)" />
-    <input ref="attachmentInput" type="file" multiple class="hidden" @change="onFileChange($event, false)" />
+    <input ref="imageInput" type="file" accept="image/*" class="hidden" @change="onImageFileChange" />
+    <input ref="attachmentInput" type="file" multiple class="hidden" @change="onAttachmentFileChange" />
 
-    <PostSettingsDialog
-      v-model:show="showPostSettings"
-      :draft="draft"
-      :categories="categories"
-      :tags="tags"
-      :loading="taxonomyLoading"
-      @save="savePostSettings"
-      @load="loadTaxonomies"
-    />
+    <van-popup v-model:show="showLinkDialog" position="bottom" round teleport="body">
+      <form class="p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]" @submit.prevent="applyLink">
+        <div class="mb-5 flex items-center justify-between"><h2 class="text-base font-semibold">{{ toolbarState.link ? '编辑链接' : '插入链接' }}</h2><button type="button" class="header-icon" aria-label="关闭" @click="showLinkDialog = false"><X :size="19" /></button></div>
+        <label class="mb-2 block text-xs font-medium text-zinc-500" for="link-url">链接地址</label>
+        <input id="link-url" v-model="linkUrl" class="dialog-input" placeholder="https://example.com" autocomplete="url" />
+        <label v-if="!toolbarState.link && selectionEmpty" class="mb-2 mt-4 block text-xs font-medium text-zinc-500" for="link-text">显示文字</label>
+        <input v-if="!toolbarState.link && selectionEmpty" id="link-text" v-model="linkText" class="dialog-input" placeholder="链接文字" />
+        <div class="mt-5 flex gap-2">
+          <button v-if="toolbarState.link" type="button" class="h-11 rounded-xl border border-red-200 px-4 text-xs font-medium text-red-500" @click="removeLink">移除链接</button>
+          <button type="submit" class="h-11 flex-1 rounded-xl bg-zinc-900 text-sm font-medium text-white">完成</button>
+        </div>
+      </form>
+    </van-popup>
+
+    <van-popup v-model:show="showAttachmentLibrary" position="right" class="writer-attachment-popup" teleport="body">
+      <div class="flex h-full flex-col bg-white">
+        <header class="flex h-16 shrink-0 items-center justify-between border-b border-zinc-100 px-4">
+          <div><h2 class="text-sm font-semibold">选择图片</h2><p class="mt-0.5 text-[11px] text-zinc-400">从 Halo 附件库选择，或上传新图片</p></div>
+          <button type="button" class="header-icon" aria-label="关闭附件库" @click="showAttachmentLibrary = false"><X :size="20" /></button>
+        </header>
+        <AttachmentLibrary selectable images-only @select="selectLibraryImage" />
+      </div>
+    </van-popup>
+
+    <PostSettingsDialog v-model:show="showPostSettings" :draft="draft" :categories="categories" :tags="tags" :loading="taxonomyLoading" @save="savePostSettings" @load="loadTaxonomies" />
   </section>
 </template>
 
@@ -86,18 +64,29 @@ import { useRoute, useRouter } from 'vue-router'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import type { Editor } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
-import Image from '@tiptap/extension-image'
 import Link from '@tiptap/extension-link'
+import Underline from '@tiptap/extension-underline'
+import Highlight from '@tiptap/extension-highlight'
+import TaskList from '@tiptap/extension-task-list'
+import TaskItem from '@tiptap/extension-task-item'
+import Table from '@tiptap/extension-table'
+import TableRow from '@tiptap/extension-table-row'
+import TableHeader from '@tiptap/extension-table-header'
+import TableCell from '@tiptap/extension-table-cell'
+import TextAlign from '@tiptap/extension-text-align'
 import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from 'vant'
-import { CloudUpload, Settings2 } from 'lucide-vue-next'
+import { CloudUpload, Settings2, X } from 'lucide-vue-next'
+import AttachmentLibrary from '../components/AttachmentLibrary.vue'
 import EditorToolbar from '../components/EditorToolbar.vue'
 import PostSettingsDialog from '../components/PostSettingsDialog.vue'
 import SyncStatus from '../components/SyncStatus.vue'
-import type { Draft, HaloTaxonomy } from '../types'
+import { ImageBlock } from '../editor/ImageBlock'
+import type { Draft, EditorCommand, EditorToolbarState, HaloAttachment, HaloTaxonomy, PostSettingsValue } from '../types'
 import { useDraftStore } from '../stores/drafts'
 import { useSettingsStore } from '../stores/settings'
 import { fetchTaxonomies } from '../lib/halo'
 import { uploadAttachment } from '../lib/uploader'
+import { matchesShortcut, SHORTCUT_DEFINITIONS } from '../lib/shortcuts'
 
 const route = useRoute()
 const router = useRouter()
@@ -105,10 +94,14 @@ const store = useDraftStore()
 const settings = useSettingsStore()
 const draft = computed(() => store.currentDraft)
 const scrollContainer = ref<HTMLElement>()
-const libraryInput = ref<HTMLInputElement>()
-const cameraInput = ref<HTMLInputElement>()
+const imageInput = ref<HTMLInputElement>()
 const attachmentInput = ref<HTMLInputElement>()
 const showPostSettings = ref(false)
+const showAttachmentLibrary = ref(false)
+const showLinkDialog = ref(false)
+const linkUrl = ref('')
+const linkText = ref('')
+const selectionEmpty = ref(true)
 const categories = ref<HaloTaxonomy[]>([])
 const tags = ref<HaloTaxonomy[]>([])
 const taxonomyLoading = ref(false)
@@ -116,20 +109,37 @@ const uploading = ref(false)
 const uploadProgress = ref(0)
 const isEmpty = ref(true)
 const characterCount = ref(0)
-const toolbarState = reactive({ bold: false, italic: false, heading: 0, canUndo: false, canRedo: false })
+const toolbarState = reactive<EditorToolbarState>({
+  heading: 0, bold: false, italic: false, strike: false, underline: false, highlight: false,
+  inlineCode: false, link: false, bulletList: false, orderedList: false, taskList: false,
+  quote: false, codeBlock: false, alignLeft: false, alignCenter: false, alignRight: false,
+  table: false, canUndo: false, canRedo: false,
+})
 let saveTimer: number | undefined
 let loadedDraftId = ''
+let imageTargetPosition: number | null = null
 
 const saveLabel = computed(() => ({
-  idle: '编辑中',
-  saving: '正在保存到本机…',
-  saved: '已保存到本机',
-  error: '本地保存失败',
+  idle: '编辑中', saving: '正在保存到本机…', saved: '已保存到本机', error: '本地保存失败',
 }[store.saveState]))
 
 function updateEditorState(instance: Editor): void {
   toolbarState.bold = instance.isActive('bold')
   toolbarState.italic = instance.isActive('italic')
+  toolbarState.strike = instance.isActive('strike')
+  toolbarState.underline = instance.isActive('underline')
+  toolbarState.highlight = instance.isActive('highlight')
+  toolbarState.inlineCode = instance.isActive('code')
+  toolbarState.link = instance.isActive('link')
+  toolbarState.bulletList = instance.isActive('bulletList')
+  toolbarState.orderedList = instance.isActive('orderedList')
+  toolbarState.taskList = instance.isActive('taskList')
+  toolbarState.quote = instance.isActive('blockquote')
+  toolbarState.codeBlock = instance.isActive('codeBlock')
+  toolbarState.alignLeft = instance.isActive({ textAlign: 'left' })
+  toolbarState.alignCenter = instance.isActive({ textAlign: 'center' })
+  toolbarState.alignRight = instance.isActive({ textAlign: 'right' })
+  toolbarState.table = instance.isActive('table')
   toolbarState.heading = [1, 2, 3, 4, 5, 6].find((level) => instance.isActive('heading', { level })) ?? 0
   toolbarState.canUndo = instance.can().undo()
   toolbarState.canRedo = instance.can().redo()
@@ -141,13 +151,27 @@ const editor = useEditor({
   content: '',
   extensions: [
     StarterKit.configure({ heading: { levels: [1, 2, 3, 4, 5, 6] } }),
-    Image.configure({ allowBase64: false }),
-    Link.configure({ openOnClick: false, autolink: true }),
+    Underline,
+    Highlight,
+    Link.configure({ openOnClick: false, autolink: true, HTMLAttributes: { rel: 'noopener noreferrer' } }),
+    TaskList,
+    TaskItem.configure({ nested: true }),
+    Table.configure({ resizable: false }),
+    TableRow,
+    TableHeader,
+    TableCell,
+    TextAlign.configure({ types: ['heading', 'paragraph'] }),
+    ImageBlock,
   ],
   editorProps: {
     attributes: { 'aria-label': '文章正文', spellcheck: 'true' },
+    handleKeyDown: (_view, event) => handleShortcut(event),
   },
-  onCreate: ({ editor: instance }) => updateEditorState(instance),
+  onCreate: ({ editor: instance }) => {
+    instance.storage.imageBlock.openUpload = openImageUpload
+    instance.storage.imageBlock.openLibrary = openImageLibrary
+    updateEditorState(instance)
+  },
   onTransaction: ({ editor: instance }) => updateEditorState(instance),
   onUpdate: ({ editor: instance }) => {
     if (!draft.value) return
@@ -179,10 +203,7 @@ function loadDraft(record: Draft): void {
   editor.value.commands.setContent(record.html || '<p></p>')
   if (record.cursor) {
     const size = editor.value.state.doc.content.size
-    editor.value.commands.setTextSelection({
-      from: Math.min(record.cursor.from, size),
-      to: Math.min(record.cursor.to, size),
-    })
+    editor.value.commands.setTextSelection({ from: Math.min(record.cursor.from, size), to: Math.min(record.cursor.to, size) })
   }
   draft.value!.json = editor.value.getJSON()
   updateEditorState(editor.value)
@@ -196,17 +217,11 @@ async function openFromRoute(): Promise<void> {
   try {
     const id = typeof route.query.id === 'string' ? route.query.id : undefined
     const record = await store.ensureDraft(id)
-    if (route.query.id !== record.id) {
-      await router.replace({ name: 'editor', query: { id: record.id } })
-    }
+    if (route.query.id !== record.id) await router.replace({ name: 'editor', query: { id: record.id } })
     loadDraft(record)
   } catch (error) {
     showFailToast(error instanceof Error ? error.message : '草稿加载失败')
   }
-}
-
-function runCommand(command: 'toggleBold' | 'toggleItalic' | 'undo' | 'redo'): void {
-  editor.value?.chain().focus()[command]().run()
 }
 
 function setHeading(level: number): void {
@@ -215,44 +230,183 @@ function setHeading(level: number): void {
   else editor.value.chain().focus().setHeading({ level: level as 1 | 2 | 3 | 4 | 5 | 6 }).run()
 }
 
-function chooseImage(source: 'library' | 'camera'): void {
-  const input = source === 'camera' ? cameraInput.value : libraryInput.value
-  if (input) {
-    input.value = ''
-    input.click()
-  }
+function insertImageBlock(): void {
+  editor.value?.chain().focus().insertContent({ type: 'imageBlock', attrs: { src: null, alt: '' } }).run()
 }
 
-async function onFileChange(event: Event, image: boolean): Promise<void> {
-  const input = event.target as HTMLInputElement
-  const files = Array.from(input.files ?? [])
-  input.value = ''
-  if (files.length === 0) return
+function openAttachmentUpload(): void {
   if (!settings.isConfigured) {
     showFailToast('请先在设置中配置 Halo 连接')
     return
   }
+  if (attachmentInput.value) {
+    attachmentInput.value.value = ''
+    attachmentInput.value.click()
+  }
+}
 
+function openLinkDialog(): void {
+  if (!editor.value) return
+  const { from, to } = editor.value.state.selection
+  selectionEmpty.value = from === to
+  linkText.value = editor.value.state.doc.textBetween(from, to, ' ')
+  linkUrl.value = editor.value.getAttributes('link').href || ''
+  showLinkDialog.value = true
+}
+
+function normalizeLink(value: string): string {
+  const trimmed = value.trim()
+  if (/^(?:https?:\/\/|mailto:|tel:|\/|#)/i.test(trimmed)) return trimmed
+  if (/^[\w.-]+\.[a-z]{2,}(?:[/:?#]|$)/i.test(trimmed)) return `https://${trimmed}`
+  return ''
+}
+
+function applyLink(): void {
+  if (!editor.value) return
+  const href = normalizeLink(linkUrl.value)
+  if (!href) {
+    showFailToast('请输入有效的 HTTP、HTTPS、邮件或站内链接')
+    return
+  }
+  const chain = editor.value.chain().focus()
+  if (toolbarState.link) chain.extendMarkRange('link').setLink({ href }).run()
+  else if (selectionEmpty.value) {
+    const text = linkText.value.trim()
+    if (!text) {
+      showFailToast('请输入链接显示文字')
+      return
+    }
+    chain.insertContent({ type: 'text', text, marks: [{ type: 'link', attrs: { href } }] }).run()
+  } else chain.setLink({ href }).run()
+  showLinkDialog.value = false
+}
+
+function removeLink(): void {
+  editor.value?.chain().focus().extendMarkRange('link').unsetLink().run()
+  showLinkDialog.value = false
+}
+
+function runCommand(command: EditorCommand): void {
+  if (command === 'image') {
+    insertImageBlock()
+    return
+  }
+  if (command === 'attachment') {
+    openAttachmentUpload()
+    return
+  }
+  if (command === 'link') {
+    openLinkDialog()
+    return
+  }
+  const chain = editor.value?.chain().focus()
+  if (!chain) return
+  switch (command) {
+    case 'bold': chain.toggleBold().run(); break
+    case 'italic': chain.toggleItalic().run(); break
+    case 'strike': chain.toggleStrike().run(); break
+    case 'underline': chain.toggleUnderline().run(); break
+    case 'highlight': chain.toggleHighlight().run(); break
+    case 'inlineCode': chain.toggleCode().run(); break
+    case 'bulletList': chain.toggleBulletList().run(); break
+    case 'orderedList': chain.toggleOrderedList().run(); break
+    case 'taskList': chain.toggleTaskList().run(); break
+    case 'quote': chain.toggleBlockquote().run(); break
+    case 'codeBlock': chain.toggleCodeBlock().run(); break
+    case 'alignLeft': chain.setTextAlign('left').run(); break
+    case 'alignCenter': chain.setTextAlign('center').run(); break
+    case 'alignRight': chain.setTextAlign('right').run(); break
+    case 'table': chain.insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(); break
+    case 'horizontalRule': chain.setHorizontalRule().run(); break
+    case 'clear': chain.unsetAllMarks().clearNodes().run(); break
+    case 'undo': chain.undo().run(); break
+    case 'redo': chain.redo().run(); break
+    case 'addRowBefore': chain.addRowBefore().run(); break
+    case 'addRowAfter': chain.addRowAfter().run(); break
+    case 'deleteRow': chain.deleteRow().run(); break
+    case 'addColumnBefore': chain.addColumnBefore().run(); break
+    case 'addColumnAfter': chain.addColumnAfter().run(); break
+    case 'deleteColumn': chain.deleteColumn().run(); break
+    case 'deleteTable': chain.deleteTable().run(); break
+  }
+}
+
+function handleShortcut(event: KeyboardEvent): boolean {
+  if (event.isComposing) return false
+  const definition = SHORTCUT_DEFINITIONS.find((item) => matchesShortcut(event, settings.config.shortcuts[item.action]))
+  if (!definition) return false
+  event.preventDefault()
+  const heading = /^heading([1-6])$/.exec(definition.action)
+  if (heading) setHeading(Number(heading[1]))
+  else if (definition.action === 'image') insertImageBlock()
+  else runCommand(definition.action as EditorCommand)
+  return true
+}
+
+function openImageUpload(position: number): void {
+  if (!settings.isConfigured) {
+    showFailToast('请先在设置中配置 Halo 连接')
+    return
+  }
+  imageTargetPosition = position
+  if (imageInput.value) {
+    imageInput.value.value = ''
+    imageInput.value.click()
+  }
+}
+
+function openImageLibrary(position: number): void {
+  if (!settings.isConfigured) {
+    showFailToast('请先在设置中配置 Halo 连接')
+    return
+  }
+  imageTargetPosition = position
+  showAttachmentLibrary.value = true
+}
+
+function setImageBlock(url: string, alt: string): void {
+  if (!editor.value) return
+  if (imageTargetPosition !== null && editor.value.state.doc.nodeAt(imageTargetPosition)?.type.name === 'imageBlock') {
+    editor.value.chain().focus().setNodeSelection(imageTargetPosition).updateAttributes('imageBlock', { src: url, alt }).run()
+  } else {
+    editor.value.chain().focus().insertContent({ type: 'imageBlock', attrs: { src: url, alt } }).run()
+  }
+  imageTargetPosition = null
+}
+
+async function onImageFileChange(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  uploading.value = true
+  uploadProgress.value = 0
+  try {
+    showToast(`开始上传 ${file.name}`)
+    const url = await uploadAttachment(file, settings.config, (value) => { uploadProgress.value = value })
+    setImageBlock(url, file.name)
+    showSuccessToast(`${file.name} 已插入`)
+  } catch (error) {
+    showFailToast(error instanceof Error ? error.message : '图片上传失败')
+  } finally {
+    uploading.value = false
+    uploadProgress.value = 0
+  }
+}
+
+async function onAttachmentFileChange(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  if (!files.length) return
   uploading.value = true
   try {
     for (const file of files) {
       uploadProgress.value = 0
       showToast(`开始上传 ${file.name}`)
       try {
-        const url = await uploadAttachment(
-          file,
-          settings.config,
-          (percentage) => { uploadProgress.value = percentage },
-          () => showToast('S3 直传不可用，改用 Halo 原生上传'),
-        )
-        if (image) editor.value?.chain().focus().setImage({ src: url, alt: file.name }).run()
-        else {
-          editor.value?.chain().focus().insertContent({
-            type: 'text',
-            text: file.name,
-            marks: [{ type: 'link', attrs: { href: url } }],
-          }).run()
-        }
+        const url = await uploadAttachment(file, settings.config, (value) => { uploadProgress.value = value })
+        editor.value?.chain().focus().insertContent({ type: 'text', text: file.name, marks: [{ type: 'link', attrs: { href: url } }] }).run()
         showSuccessToast(`${file.name} 已插入`)
       } catch (error) {
         showFailToast(error instanceof Error ? error.message : `${file.name} 上传失败`)
@@ -262,6 +416,15 @@ async function onFileChange(event: Event, image: boolean): Promise<void> {
     uploading.value = false
     uploadProgress.value = 0
   }
+}
+
+function selectLibraryImage(attachment: HaloAttachment, url: string): void {
+  if (!attachment.spec.mediaType?.startsWith('image/')) {
+    showFailToast('请选择图片附件')
+    return
+  }
+  setImageBlock(url, attachment.spec.displayName || attachment.metadata.name)
+  showAttachmentLibrary.value = false
 }
 
 async function saveToHalo(): Promise<void> {
@@ -278,13 +441,7 @@ async function publish(): Promise<void> {
     return
   }
   try {
-    await showConfirmDialog({
-      title: '发布这篇文章？',
-      message: '文章将同步到你的 Halo 站点并对访客公开。',
-      confirmButtonText: '确认发布',
-      cancelButtonText: '继续编辑',
-      confirmButtonColor: '#18181b',
-    })
+    await showConfirmDialog({ title: '发布这篇文章？', message: '文章将按当前文章设置同步并发布到 Halo。', confirmButtonText: '确认发布', cancelButtonText: '继续编辑', confirmButtonColor: '#18181b' })
   } catch {
     return
   }
@@ -307,11 +464,9 @@ async function loadTaxonomies(): Promise<void> {
   }
 }
 
-function savePostSettings(value: { slug: string; categories: string[]; tags: string[] }): void {
+function savePostSettings(value: PostSettingsValue): void {
   if (!draft.value) return
-  draft.value.slug = value.slug
-  draft.value.categories = value.categories
-  draft.value.tags = value.tags
+  Object.assign(draft.value, value)
   onDirty()
   showPostSettings.value = false
   showSuccessToast('文章设置已更新')
@@ -348,7 +503,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.header-icon {
-  @apply flex h-11 w-11 items-center justify-center rounded-xl text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-40;
-}
+.header-icon { @apply flex h-11 w-11 items-center justify-center rounded-xl text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-40; }
+.dialog-input { @apply h-11 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm outline-none focus:border-zinc-500 focus:bg-white; }
+.writer-attachment-popup { width: min(100%, 960px); height: 100%; }
 </style>

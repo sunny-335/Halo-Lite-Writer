@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { showFailToast, showLoadingToast, showSuccessToast } from 'vant'
 import type { Draft, DraftSnapshot, HaloPost, PendingAction } from '../types'
 import { db, deleteDraftRecord, listDrafts, listSnapshots, saveDraftRecord } from '../db'
-import { createId } from '../lib/utils'
+import { createId, hasDraftContent } from '../lib/utils'
 import { saveDraftToHalo } from '../lib/halo'
 import { useSettingsStore } from './settings'
 
@@ -17,6 +17,15 @@ function emptyContent(): object {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '操作失败，请重试'
+}
+
+function hasMeaningfulDraft(draft: Draft): boolean {
+  return hasDraftContent(draft.title, draft.html) || Boolean(
+    draft.slug.trim() || draft.cover || draft.excerpt || draft.publishTime || draft.pinned
+    || draft.categories.length || draft.tags.length || draft.priority
+    || draft.allowComment === false || (draft.visible && draft.visible !== 'PUBLIC')
+    || draft.excerptAutoGenerate === false,
+  )
 }
 
 export const useDraftStore = defineStore('drafts', () => {
@@ -37,6 +46,8 @@ export const useDraftStore = defineStore('drafts', () => {
       draft.lastSyncError = '上次同步被中断，请重试'
       await saveDraftRecord(draft, false)
     }
+    const blankDrafts = await db.drafts.filter((draft) => !draft.lastSyncedAt && !hasMeaningfulDraft(draft)).toArray()
+    for (const draft of blankDrafts) await deleteDraftRecord(draft.id)
     await refreshList()
     initialized.value = true
   }
@@ -61,15 +72,21 @@ export const useDraftStore = defineStore('drafts', () => {
       json: emptyContent(),
       categories: [],
       tags: [],
+      cover: '',
+      pinned: false,
+      allowComment: true,
+      visible: 'PUBLIC',
+      priority: 0,
+      publishTime: '',
+      excerptAutoGenerate: true,
+      excerpt: '',
       createdAt: now,
       updatedAt: now,
       syncStatus: 'local',
       scrollTop: 0,
     }
-    await saveDraftRecord(draft, false)
     currentDraft.value = clone(draft)
-    replaceInList(draft)
-    saveState.value = 'saved'
+    saveState.value = 'idle'
     return draft
   }
 
@@ -83,7 +100,10 @@ export const useDraftStore = defineStore('drafts', () => {
 
   async function ensureDraft(id?: string): Promise<Draft> {
     await initialize()
-    if (id && currentDraft.value?.id !== id) return openDraft(id)
+    if (id && currentDraft.value?.id !== id) {
+      const existing = await db.drafts.get(id)
+      return existing ? openDraft(id) : createDraft()
+    }
     if (currentDraft.value) return currentDraft.value
     return createDraft()
   }
@@ -98,6 +118,13 @@ export const useDraftStore = defineStore('drafts', () => {
 
   async function persistCurrent(feedback = false): Promise<void> {
     if (!currentDraft.value) return
+    if (!hasMeaningfulDraft(currentDraft.value)) {
+      const persisted = await db.drafts.get(currentDraft.value.id)
+      if (!persisted) {
+        saveState.value = 'idle'
+        return
+      }
+    }
     saveState.value = 'saving'
     try {
       const copy = clone(currentDraft.value)
@@ -228,6 +255,14 @@ export const useDraftStore = defineStore('drafts', () => {
       json: existing?.json ?? emptyContent(),
       categories: [...(post.spec.categories ?? [])],
       tags: [...(post.spec.tags ?? [])],
+      cover: post.spec.cover ?? '',
+      pinned: post.spec.pinned ?? false,
+      allowComment: post.spec.allowComment ?? true,
+      visible: post.spec.visible ?? 'PUBLIC',
+      priority: post.spec.priority ?? 0,
+      publishTime: post.spec.publishTime ?? '',
+      excerptAutoGenerate: post.spec.excerpt?.autoGenerate ?? true,
+      excerpt: post.spec.excerpt?.raw ?? '',
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
       lastSyncedAt: now,

@@ -27,7 +27,7 @@ export function excerpt(html: string, length = 90): string {
 }
 
 export function hasDraftContent(title: string, html: string): boolean {
-  return Boolean(title.trim() || plainText(html) || /<(?:img|video|audio|a)\b/i.test(html))
+  return Boolean(title.trim() || plainText(html) || /<(?:img|video|audio|a|table|hr)\b|data-type=/i.test(html))
 }
 
 export function normalizeSiteUrl(value: string): string {

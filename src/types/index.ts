@@ -1,9 +1,24 @@
 export type SyncStatus = 'local' | 'syncing' | 'saved' | 'published' | 'error'
 export type PendingAction = 'save' | 'publish'
+export type PostVisibility = 'PUBLIC' | 'INTERNAL' | 'PRIVATE'
 
 export interface CursorPosition {
   from: number
   to: number
+}
+
+export interface PostSettingsValue {
+  slug: string
+  cover: string
+  categories: string[]
+  tags: string[]
+  pinned: boolean
+  allowComment: boolean
+  visible: PostVisibility
+  priority: number
+  publishTime: string
+  excerptAutoGenerate: boolean
+  excerpt: string
 }
 
 export interface Draft {
@@ -15,6 +30,14 @@ export interface Draft {
   json: object
   categories: string[]
   tags: string[]
+  cover?: string
+  pinned?: boolean
+  allowComment?: boolean
+  visible?: PostVisibility
+  priority?: number
+  publishTime?: string
+  excerptAutoGenerate?: boolean
+  excerpt?: string
   createdAt: number
   updatedAt: number
   lastSyncedAt?: number
@@ -39,19 +62,27 @@ export interface DraftSnapshot {
   scrollTop: number
 }
 
+export type ShortcutAction =
+  | 'heading1' | 'heading2' | 'heading3' | 'heading4' | 'heading5' | 'heading6'
+  | 'bold' | 'italic' | 'image' | 'bulletList' | 'orderedList' | 'taskList' | 'quote' | 'codeBlock'
+
+export type ShortcutMap = Record<ShortcutAction, string>
+
 export interface HaloSettings {
   siteUrl: string
   authMode: 'pat' | 'basic'
   token: string
   username: string
   password: string
-  s3PresignEndpoint: string
+  storagePolicy: string
+  shortcuts: ShortcutMap
 }
 
 export interface HaloMetadata {
   name: string
   resourceVersion?: string
   creationTimestamp?: string
+  annotations?: Record<string, string>
   [key: string]: unknown
 }
 
@@ -64,7 +95,7 @@ export interface HaloPostSpec {
   publishTime?: string
   pinned?: boolean
   allowComment?: boolean
-  visible?: string
+  visible?: PostVisibility
   priority?: number
   excerpt?: {
     autoGenerate: boolean
@@ -101,22 +132,65 @@ export interface HaloTaxonomy {
   }
 }
 
-export interface HaloTheme {
+export interface HaloStoragePolicy {
   metadata: HaloMetadata
-  spec?: {
+  spec: {
+    displayName: string
+    templateName: string
+    configMapName?: string
+  }
+}
+
+export interface HaloAttachment {
+  metadata: HaloMetadata
+  spec: {
     displayName?: string
-    [key: string]: unknown
+    mediaType?: string
+    size?: number
+    policyName?: string
+    groupName?: string
+  }
+  status?: {
+    permalink?: string
+    thumbnails?: Record<string, string>
   }
 }
 
 export interface HaloListResult<T> {
   items: T[]
   total?: number
+  page?: number
+  size?: number
+  totalPages?: number
   hasNext?: boolean
 }
 
-export interface PresignedUpload {
-  uploadUrl: string
-  publicUrl: string
-  headers: Record<string, string>
+export type EditorCommand =
+  | 'bold' | 'italic' | 'strike' | 'underline' | 'highlight' | 'inlineCode' | 'link'
+  | 'bulletList' | 'orderedList' | 'taskList' | 'quote' | 'codeBlock'
+  | 'alignLeft' | 'alignCenter' | 'alignRight' | 'image' | 'attachment' | 'table'
+  | 'horizontalRule' | 'clear' | 'undo' | 'redo'
+  | 'addRowBefore' | 'addRowAfter' | 'deleteRow'
+  | 'addColumnBefore' | 'addColumnAfter' | 'deleteColumn' | 'deleteTable'
+
+export interface EditorToolbarState {
+  heading: number
+  bold: boolean
+  italic: boolean
+  strike: boolean
+  underline: boolean
+  highlight: boolean
+  inlineCode: boolean
+  link: boolean
+  bulletList: boolean
+  orderedList: boolean
+  taskList: boolean
+  quote: boolean
+  codeBlock: boolean
+  alignLeft: boolean
+  alignCenter: boolean
+  alignRight: boolean
+  table: boolean
+  canUndo: boolean
+  canRedo: boolean
 }

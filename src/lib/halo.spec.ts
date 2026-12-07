@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Draft, HaloPost, HaloSettings } from '../types'
 import { haloRequest, saveDraftToHalo } from './halo'
+import { DEFAULT_SHORTCUTS } from './shortcuts'
 
 const settings: HaloSettings = {
   siteUrl: 'https://blog.example.com',
@@ -8,7 +9,8 @@ const settings: HaloSettings = {
   token: 'pat_test',
   username: '',
   password: '',
-  s3PresignEndpoint: '',
+  storagePolicy: '',
+  shortcuts: { ...DEFAULT_SHORTCUTS },
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -43,6 +45,13 @@ describe('Halo API integration', () => {
       json: { type: 'doc' },
       categories: ['notes'],
       tags: ['halo'],
+      cover: 'https://cdn.example.com/cover.png',
+      pinned: true,
+      allowComment: false,
+      visible: 'PRIVATE',
+      priority: 2,
+      excerptAutoGenerate: false,
+      excerpt: '自定义摘要',
       createdAt: 1,
       updatedAt: 1,
       syncStatus: 'local',
@@ -56,6 +65,14 @@ describe('Halo API integration', () => {
     expect(fetchMock.mock.calls[0][1].headers.Authorization).toBe('Bearer pat_test')
     const payload = JSON.parse(fetchMock.mock.calls[0][1].body)
     expect(payload.content).toEqual({ raw: '<p>正文</p>', content: '<p>正文</p>', rawType: 'HTML' })
+    expect(payload.post.spec).toMatchObject({
+      cover: 'https://cdn.example.com/cover.png',
+      pinned: true,
+      allowComment: false,
+      visible: 'PRIVATE',
+      priority: 2,
+      excerpt: { autoGenerate: false, raw: '自定义摘要' },
+    })
     expect(fetchMock.mock.calls[1][0]).toBe('/halo-api/apis/api.console.halo.run/v1alpha1/posts/writer-test/publish')
     expect(fetchMock.mock.calls[1][1].method).toBe('PUT')
     expect(result).toEqual({ permalink: '/archives/test', published: true })

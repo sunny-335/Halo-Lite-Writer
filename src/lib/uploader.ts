@@ -1,7 +1,7 @@
 import Uppy from '@uppy/core'
 import XHRUpload from '@uppy/xhr-upload'
-import type { HaloSettings, PresignedUpload } from '../types'
-import { API_BASE, authHeaders, haloRequest } from './halo'
+import type { HaloSettings } from '../types'
+import { API_BASE, authHeaders, fetchStoragePolicies } from './halo'
 import { normalizeSiteUrl } from './utils'
 
 export type UploadProgress = (percentage: number) => void
@@ -17,33 +17,6 @@ function stringValue(record: Record<string, unknown>, keys: string[]): string | 
   return undefined
 }
 
-async function requestPresignedUpload(file: File, settings: HaloSettings): Promise<PresignedUpload> {
-  const response = await haloRequest<Record<string, unknown>>(settings.s3PresignEndpoint, settings, {
-    method: 'POST',
-    body: {
-      fileName: file.name,
-      filename: file.name,
-      contentType: file.type || 'application/octet-stream',
-      size: file.size,
-    },
-  })
-  const data = asRecord(response.data ?? response)
-  const uploadUrl = stringValue(data, ['uploadUrl', 'presignedUrl', 'signedUrl', 'url'])
-  if (!uploadUrl) throw new Error('S3 预签名接口未返回 uploadUrl')
-  const headerValues = asRecord(data.headers)
-  const headers = Object.fromEntries(
-    Object.entries(headerValues).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
-  )
-  if (!Object.keys(headers).some((key) => key.toLowerCase() === 'content-type')) {
-    headers['Content-Type'] = file.type || 'application/octet-stream'
-  }
-  return {
-    uploadUrl,
-    publicUrl: stringValue(data, ['permalink', 'uri', 'publicUrl', 'downloadUrl']) ?? uploadUrl.split('?')[0],
-    headers,
-  }
-}
-
 function attachmentUrl(body: unknown): string | undefined {
   const root = asRecord(body)
   const data = asRecord(root.data ?? root)
@@ -54,15 +27,22 @@ function attachmentUrl(body: unknown): string | undefined {
     ?? stringValue(data, ['permalink', 'uri', 'url'])
 }
 
+async function resolvePolicyName(settings: HaloSettings): Promise<string> {
+  const policies = await fetchStoragePolicies(settings)
+  if (settings.storagePolicy) {
+    const selected = policies.find((policy) => policy.metadata.name === settings.storagePolicy)
+    if (!selected) throw new Error('所选存储策略已不存在，请前往设置重新选择')
+    return selected.metadata.name
+  }
+  const first = policies[0]
+  if (!first) throw new Error('Halo 尚未配置附件存储策略')
+  return first.metadata.name
+}
+
 async function runUpload(
   file: File,
-  options: {
-    endpoint: string
-    method: 'PUT' | 'POST'
-    formData: boolean
-    headers: Record<string, string>
-    publicUrl?: string
-  },
+  policyName: string,
+  settings: HaloSettings,
   onProgress: UploadProgress,
 ): Promise<string> {
   const uppy = new Uppy({
@@ -74,31 +54,26 @@ async function runUpload(
 
   try {
     uppy.use(XHRUpload, {
-      endpoint: options.endpoint,
-      method: options.method,
-      formData: options.formData,
+      endpoint: `${API_BASE}/apis/api.console.halo.run/v1alpha1/attachments/upload`,
+      method: 'POST',
+      formData: true,
       fieldName: 'file',
-      headers: options.headers,
+      headers: authHeaders(settings),
       timeout: 60_000,
-      getResponseData: (xhr) => {
-        if (options.publicUrl) return { url: options.publicUrl }
-        return JSON.parse(xhr.responseText) as Record<string, unknown>
-      },
+      getResponseData: (xhr) => JSON.parse(xhr.responseText) as Record<string, unknown>,
     })
     uppy.on('upload-progress', (_file, progress) => {
       if (progress.bytesTotal) onProgress(Math.round(progress.bytesUploaded / progress.bytesTotal * 100))
     })
     uppy.on('upload-error', (_file, error) => { uploadError = error })
+    uppy.setMeta({ policyName })
     uppy.addFile({ name: file.name, type: file.type, data: file, source: 'Halo Lite Writer' })
     const result = await uppy.upload()
     if (uploadError) throw uploadError
     const failed = result?.failed ?? []
     const successful = result?.successful ?? []
-    if (failed.length > 0) {
-      throw new Error(failed[0]?.error || '上传失败')
-    }
-    const body = successful[0]?.response?.body
-    const url = options.publicUrl ?? attachmentUrl(body)
+    if (failed.length > 0) throw new Error(failed[0]?.error || '上传失败')
+    const url = attachmentUrl(successful[0]?.response?.body)
     if (!url) throw new Error('上传成功，但 Halo 未返回附件地址')
     onProgress(100)
     return url
@@ -111,34 +86,8 @@ export async function uploadAttachment(
   file: File,
   settings: HaloSettings,
   onProgress: UploadProgress = () => {},
-  onFallback: () => void = () => {},
 ): Promise<string> {
-  const normalizeUrl = (url: string) => url.startsWith('/')
-    ? `${normalizeSiteUrl(settings.siteUrl)}${url}`
-    : url
-
-  if (settings.s3PresignEndpoint) {
-    try {
-      const presigned = await requestPresignedUpload(file, settings)
-      const url = await runUpload(file, {
-        endpoint: presigned.uploadUrl,
-        method: 'PUT',
-        formData: false,
-        headers: presigned.headers,
-        publicUrl: presigned.publicUrl,
-      }, onProgress)
-      return normalizeUrl(url)
-    } catch {
-      onFallback()
-      onProgress(0)
-    }
-  }
-
-  const url = await runUpload(file, {
-    endpoint: `${API_BASE}/apis/api.console.halo.run/v1alpha1/attachments/upload`,
-    method: 'POST',
-    formData: true,
-    headers: authHeaders(settings),
-  }, onProgress)
-  return normalizeUrl(url)
+  const policyName = await resolvePolicyName(settings)
+  const url = await runUpload(file, policyName, settings, onProgress)
+  return url.startsWith('/') ? `${normalizeSiteUrl(settings.siteUrl)}${url}` : url
 }

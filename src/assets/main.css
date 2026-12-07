@@ -125,7 +125,7 @@ input:focus-visible {
   display: block;
   max-width: 100%;
   height: auto;
-  margin: 1.5em auto;
+  margin: 0 auto;
   border-radius: 12px;
 }
 
@@ -140,6 +140,111 @@ input:focus-visible {
   margin: 2.5em 0;
   border: 0;
   border-top: 1px solid #e4e4e7;
+}
+
+.writer-editor .ProseMirror p code {
+  padding: 0.15em 0.35em;
+  border-radius: 5px;
+  background: #f4f4f5;
+  color: #3f3f46;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88em;
+}
+
+.writer-editor .ProseMirror pre {
+  margin: 1.5em 0;
+  padding: 1.1em 1.25em;
+  overflow-x: auto;
+  border-radius: 12px;
+  background: #18181b;
+  color: #e4e4e7;
+  line-height: 1.65;
+}
+
+.writer-editor .ProseMirror pre code {
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.86em;
+}
+
+.writer-editor .ProseMirror mark {
+  padding: 0.1em 0.15em;
+  border-radius: 3px;
+  background: #fef08a;
+  color: inherit;
+}
+
+.writer-editor .ProseMirror ul[data-type="taskList"] {
+  padding-left: 0.2em;
+  list-style: none;
+}
+
+.writer-editor .ProseMirror ul[data-type="taskList"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65em;
+}
+
+.writer-editor .ProseMirror ul[data-type="taskList"] li > label {
+  margin-top: 0.42em;
+}
+
+.writer-editor .ProseMirror ul[data-type="taskList"] li > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.writer-editor .ProseMirror ul[data-type="taskList"] li p {
+  margin-bottom: 0.35em;
+}
+
+.writer-editor .ProseMirror .tableWrapper {
+  margin: 1.5em 0;
+  overflow-x: auto;
+}
+
+.writer-editor .ProseMirror table {
+  width: 100%;
+  min-width: 420px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 0.9em;
+  line-height: 1.6;
+}
+
+.writer-editor .ProseMirror th,
+.writer-editor .ProseMirror td {
+  position: relative;
+  min-width: 80px;
+  padding: 0.6em 0.75em;
+  border: 1px solid #d4d4d8;
+  vertical-align: top;
+  text-align: left;
+}
+
+.writer-editor .ProseMirror th {
+  background: #f4f4f5;
+  font-weight: 600;
+}
+
+.writer-editor .ProseMirror td p,
+.writer-editor .ProseMirror th p {
+  margin: 0;
+}
+
+.writer-editor .ProseMirror .selectedCell::after {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: rgb(24 24 27 / 8%);
+  content: "";
+  pointer-events: none;
+}
+
+.writer-editor .ProseMirror .image-block {
+  clear: both;
 }
 
 .van-action-sheet__item.is-active {
@@ -157,9 +262,10 @@ input:focus-visible {
 }
 
 .van-popup--bottom {
+  right: 0;
+  left: 0;
   max-width: 640px;
-  left: 50%;
-  transform: translateX(-50%);
+  margin: 0 auto;
 }
 
 @media (min-width: 768px) {

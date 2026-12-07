@@ -59,7 +59,7 @@
       <RouterLink
         v-for="item in navigation"
         :key="item.name"
-        :to="{ name: item.name, query: item.name === 'editor' || item.name === 'preview' ? currentQuery : undefined }"
+        :to="{ name: item.name, query: item.name === 'editor' ? currentQuery : undefined }"
         class="flex h-12 min-w-16 flex-col items-center justify-center gap-0.5 rounded-xl px-3 text-zinc-400 transition"
         active-class="!text-zinc-900"
       >
@@ -74,14 +74,14 @@
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { showConfirmDialog } from 'vant'
-import { Eye, Files, PenLine, Plus, Settings, SquarePen } from 'lucide-vue-next'
+import { Files, Images, PenLine, Plus, Settings, SquarePen } from 'lucide-vue-next'
 import { useDraftStore } from './stores/drafts'
 import { useSettingsStore } from './stores/settings'
 import { hasDraftContent } from './lib/utils'
 
 const navigation = [
   { name: 'editor', label: '编辑', icon: SquarePen },
-  { name: 'preview', label: '预览', icon: Eye },
+  { name: 'attachments', label: '附件库', icon: Images },
   { name: 'drafts', label: '草稿箱', icon: Files },
   { name: 'settings', label: '设置', icon: Settings },
 ] as const

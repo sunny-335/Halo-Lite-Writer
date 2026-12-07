@@ -11,10 +11,10 @@ const router = createRouter({
       meta: { title: '编辑' },
     },
     {
-      path: '/preview',
-      name: 'preview',
-      component: () => import('../views/PreviewView.vue'),
-      meta: { title: '预览' },
+      path: '/attachments',
+      name: 'attachments',
+      component: () => import('../views/AttachmentsView.vue'),
+      meta: { title: '附件库' },
     },
     {
       path: '/drafts',

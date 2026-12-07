@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import type { HaloSettings } from '../types'
 import { normalizeSiteUrl } from '../lib/utils'
+import { DEFAULT_SHORTCUTS } from '../lib/shortcuts'
 
 const STORAGE_KEY = 'halo-lite-writer-settings'
 
@@ -11,13 +12,20 @@ const defaults: HaloSettings = {
   token: '',
   username: '',
   password: '',
-  s3PresignEndpoint: '',
+  storagePolicy: '',
+  shortcuts: { ...DEFAULT_SHORTCUTS },
 }
 
 function loadSettings(): HaloSettings {
   try {
     const saved = localStorage.getItem(STORAGE_KEY)
-    return saved ? { ...defaults, ...JSON.parse(saved) } : { ...defaults }
+    if (!saved) return { ...defaults, shortcuts: { ...DEFAULT_SHORTCUTS } }
+    const parsed = JSON.parse(saved) as Partial<HaloSettings>
+    return {
+      ...defaults,
+      ...parsed,
+      shortcuts: { ...DEFAULT_SHORTCUTS, ...parsed.shortcuts },
+    }
   } catch {
     return { ...defaults }
   }
@@ -42,9 +50,8 @@ export const useSettingsStore = defineStore('settings', () => {
     if (normalized.authMode === 'basic' && (!normalized.username.trim() || !normalized.password)) {
       throw new Error('请输入 Basic Auth 用户名和密码')
     }
-    if (normalized.s3PresignEndpoint && !normalized.s3PresignEndpoint.startsWith('/')) {
-      throw new Error('S3 预签名接口需使用 / 开头的相对路径')
-    }
+    const shortcuts = Object.values(normalized.shortcuts).filter(Boolean)
+    if (new Set(shortcuts).size !== shortcuts.length) throw new Error('快捷键不能重复，请检查设置')
     return normalized
   }
 
