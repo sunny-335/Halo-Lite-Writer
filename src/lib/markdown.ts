@@ -55,6 +55,50 @@ export function sanitizeFileName(name: string): string {
   return cleaned.slice(0, 80) || '无标题文章'
 }
 
+/** 导出文件名可选字段。 */
+export type ExportNameField = 'publishTime' | 'title' | 'exportTime' | 'id'
+
+/** 字段顺序即展示顺序；默认「发布时间 + 文章名称」。 */
+export const EXPORT_NAME_FIELDS: { value: ExportNameField; label: string }[] = [
+  { value: 'publishTime', label: '发布时间' },
+  { value: 'title', label: '文章名称' },
+  { value: 'exportTime', label: '导出时间' },
+  { value: 'id', label: '文章 ID' },
+]
+
+export const DEFAULT_EXPORT_NAME_FIELDS: ExportNameField[] = ['publishTime', 'title']
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+/** 文件名安全的日期格式：2026年10月03日15-30-16（冒号在 Windows 文件名里非法，改用短横线）。 */
+function formatDateForFile(date: Date): string {
+  return `${date.getFullYear()}年${pad2(date.getMonth() + 1)}月${pad2(date.getDate())}日${pad2(date.getHours())}-${pad2(date.getMinutes())}-${pad2(date.getSeconds())}`
+}
+
+/**
+ * 按所选字段生成导出文件名（不含扩展名）。
+ * publishTime 为空时回退到 updatedAt / createdAt，再不行用当前时间。
+ */
+export function buildExportFileName(
+  draft: { title?: string; publishTime?: string; updatedAt?: number; createdAt?: number; id?: string },
+  fields: ExportNameField[],
+): string {
+  const parts: string[] = []
+  for (const field of fields) {
+    if (field === 'title') {
+      parts.push((draft.title ?? '').trim() || '无标题文章')
+    } else if (field === 'id') {
+      if (draft.id) parts.push(draft.id)
+    } else if (field === 'publishTime') {
+      const ts = draft.publishTime || draft.updatedAt || draft.createdAt
+      parts.push(ts ? formatDateForFile(new Date(ts)) : formatDateForFile(new Date()))
+    } else if (field === 'exportTime') {
+      parts.push(formatDateForFile(new Date()))
+    }
+  }
+  return sanitizeFileName(parts.join(' '))
+}
+
 /** 批量打包成 zip，重名文件自动加序号。 */
 export async function draftsToZip(files: { name: string; content: string }[]): Promise<Blob> {
   const zip = new JSZip()

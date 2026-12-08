@@ -83,7 +83,9 @@ export function formatDate(timestamp?: number | string): string {
   const date = new Date(timestamp)
   const now = new Date()
   const sameDay = date.toDateString() === now.toDateString()
+  // 非当天的日期带上完整年份（y年m月d日），避免跨年的「11月2日」无法区分是哪一年。
   return new Intl.DateTimeFormat('zh-CN', {
+    year: sameDay ? undefined : 'numeric',
     month: sameDay ? undefined : 'short',
     day: sameDay ? undefined : 'numeric',
     hour: '2-digit',

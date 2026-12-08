@@ -3,8 +3,24 @@ import { defineStore } from 'pinia'
 import type { HaloSettings, ShortcutMap } from '../types'
 import { normalizeSiteUrl } from '../lib/utils'
 import { DEFAULT_SHORTCUTS } from '../lib/shortcuts'
+import { DEFAULT_EXPORT_NAME_FIELDS, EXPORT_NAME_FIELDS, type ExportNameField } from '../lib/markdown'
 
 const STORAGE_KEY = 'halo-lite-writer-settings'
+const EXPORT_NAME_KEY = 'halo-lite-writer-export-name-fields'
+
+function loadExportNameFields(): ExportNameField[] {
+  try {
+    const raw = localStorage.getItem(EXPORT_NAME_KEY)
+    if (!raw) return [...DEFAULT_EXPORT_NAME_FIELDS]
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return [...DEFAULT_EXPORT_NAME_FIELDS]
+    const allowed = new Set(EXPORT_NAME_FIELDS.map((item) => item.value))
+    const fields = parsed.filter((value): value is ExportNameField => typeof value === 'string' && allowed.has(value as ExportNameField))
+    return fields.length ? fields : [...DEFAULT_EXPORT_NAME_FIELDS]
+  } catch {
+    return [...DEFAULT_EXPORT_NAME_FIELDS]
+  }
+}
 
 const defaults: HaloSettings = {
   siteUrl: '',
@@ -60,7 +76,20 @@ function persist(config: HaloSettings): void {
 
 export const useSettingsStore = defineStore('settings', () => {
   const config = ref<HaloSettings>(loadSettings())
+  const exportNameFields = ref<ExportNameField[]>(loadExportNameFields())
   const isConfigured = computed(() => Boolean(config.value.siteUrl && config.value.token))
+
+  function setExportNameFields(fields: ExportNameField[]): void {
+    // 至少保留一个字段，且只接受合法值。
+    const allowed = new Set(EXPORT_NAME_FIELDS.map((item) => item.value))
+    const next = fields.filter((value) => allowed.has(value))
+    exportNameFields.value = next.length ? next : [...DEFAULT_EXPORT_NAME_FIELDS]
+    try {
+      localStorage.setItem(EXPORT_NAME_KEY, JSON.stringify(exportNameFields.value))
+    } catch {
+      // 忽略写入失败
+    }
+  }
 
   function validate(candidate: HaloSettings): HaloSettings {
     const normalized: HaloSettings = {
@@ -100,5 +129,5 @@ export const useSettingsStore = defineStore('settings', () => {
     config.value = { ...config.value, token: '' }
   }
 
-  return { config, isConfigured, save, update, setSession, setToken, clearSession, validate }
+  return { config, isConfigured, exportNameFields, setExportNameFields, save, update, setSession, setToken, clearSession, validate }
 })

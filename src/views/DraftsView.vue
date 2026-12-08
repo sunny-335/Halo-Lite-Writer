@@ -1,11 +1,10 @@
 <template>
   <section class="flex h-full min-h-0 flex-col bg-[#fafafa]">
-    <header class="flex h-16 shrink-0 items-center justify-between border-b border-zinc-200/70 bg-white px-4 md:px-8">
+    <header class="flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-zinc-200/70 bg-white px-4 py-2 md:px-8">
       <div>
         <h1 class="text-lg font-semibold tracking-tight">文章</h1>
-        <p class="mt-0.5 text-[11px] text-zinc-400">{{ store.activeDrafts.length }} 篇本地文章 · 回收站 {{ store.deletedDrafts.length }} 篇</p>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center justify-end gap-2">
         <button type="button" class="icon-button" aria-label="分类与标签" title="分类与标签" @click="router.push({ name: 'taxonomy' })">
           <FolderTree :size="18" />
         </button>
@@ -48,6 +47,14 @@
             <span class="text-xs font-medium text-zinc-600">已选 {{ selectedIds.length }} / {{ store.activeDrafts.length }}</span>
             <button type="button" class="h-8 rounded-lg border border-zinc-200 px-3 text-[11px] text-zinc-600 hover:bg-zinc-50" @click="selectAll">全选</button>
             <button type="button" class="h-8 rounded-lg border border-zinc-200 px-3 text-[11px] text-zinc-600 hover:bg-zinc-50" @click="selectedIds = []">清空</button>
+            <button type="button" class="h-8 rounded-lg border border-zinc-200 px-3 text-[11px] text-zinc-600 hover:bg-zinc-50" @click="showNaming = !showNaming">命名规则</button>
+            <div v-if="showNaming" class="flex w-full flex-wrap items-center gap-x-4 gap-y-1 border-t border-zinc-100 pt-2">
+              <label v-for="field in EXPORT_NAME_FIELDS" :key="field.value" class="flex items-center gap-1.5 text-[11px] text-zinc-600">
+                <input type="checkbox" :checked="isNameFieldSelected(field.value)" @change="toggleNameField(field.value)" />
+                {{ field.label }}
+              </label>
+              <span class="text-[11px] text-zinc-400">至少保留一项</span>
+            </div>
             <div class="ml-auto flex items-center gap-2">
               <button type="button" class="h-8 rounded-lg px-3 text-[11px] text-zinc-500 hover:bg-zinc-50" @click="toggleExportMode">取消</button>
               <button type="button" class="h-8 rounded-lg bg-zinc-900 px-4 text-[11px] font-medium text-white disabled:opacity-40" :disabled="exporting || !selectedIds.length" @click="exportSelected">
@@ -198,14 +205,14 @@ import type { ActionSheetAction } from 'vant'
 import { showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast, showToast } from 'vant'
 import { ArrowRight, Check, CloudOff, CloudUpload, ExternalLink, FileUp, FolderTree, MoreHorizontal, Package, Plus, RefreshCw, RotateCcw, SquarePen, Trash2 } from 'lucide-vue-next'
 
-type DraftAction = ActionSheetAction & { value: 'settings' | 'history' | 'delete' }
-type RemoteAction = ActionSheetAction & { value: 'edit' | 'publish' | 'unpublish' | 'delete' }
+type DraftAction = ActionSheetAction & { value: 'settings' | 'history' | 'export' | 'delete' }
+type RemoteAction = ActionSheetAction & { value: 'edit' | 'export' | 'publish' | 'unpublish' | 'delete' }
 import DraftHistory from '../components/DraftHistory.vue'
 import PostSettingsDialog from '../components/PostSettingsDialog.vue'
 import SyncStatus from '../components/SyncStatus.vue'
 import type { Draft, HaloTaxonomy, ListedPost, PostSettingsValue } from '../types'
 import { excerpt, formatDate, normalizeSiteUrl } from '../lib/utils'
-import { downloadBlob, draftToMarkdown, draftsToZip, markdownToDraft, sanitizeFileName } from '../lib/markdown'
+import { buildExportFileName, downloadBlob, draftToMarkdown, draftsToZip, EXPORT_NAME_FIELDS, markdownToDraft, type ExportNameField } from '../lib/markdown'
 import {
   deleteRemotePost,
   fetchPostContent,
@@ -224,6 +231,7 @@ const store = useDraftStore()
 const settings = useSettingsStore()
 const tab = ref<'local' | 'remote' | 'trash'>('local')
 const exportMode = ref(false)
+const showNaming = ref(false)
 const selectedIds = ref<string[]>([])
 const importing = ref(false)
 const exporting = ref(false)
@@ -242,6 +250,7 @@ const taxonomyLoading = ref(false)
 const draftActions: DraftAction[] = [
   { name: '文章设置', value: 'settings' },
   { name: '查看版本记录', value: 'history' },
+  { name: '导出为 Markdown', value: 'export' },
   { name: '删除本地草稿', value: 'delete', color: '#dc2626' },
 ]
 const remoteActions = computed<RemoteAction[]>(() => {
@@ -249,6 +258,7 @@ const remoteActions = computed<RemoteAction[]>(() => {
   const published = Boolean(postOf(selectedRemote.value).spec.publish)
   return [
     { name: '在 Lite Writer 中编辑', value: 'edit' },
+    { name: '导出为 Markdown', value: 'export' },
     published
       ? { name: '取消发布', value: 'unpublish' }
       : { name: '发布文章', value: 'publish' },
@@ -290,6 +300,32 @@ function toggleExportMode(): void {
   if (exportMode.value) selectedIds.value = []
 }
 
+function isNameFieldSelected(value: ExportNameField): boolean {
+  return settings.exportNameFields.includes(value)
+}
+
+function toggleNameField(value: ExportNameField): void {
+  const current = settings.exportNameFields
+  if (current.includes(value)) {
+    if (current.length <= 1) return // 至少保留一项
+    settings.setExportNameFields(current.filter((item) => item !== value))
+  } else {
+    // 按展示顺序插入，保证导出文件名顺序稳定
+    const next = EXPORT_NAME_FIELDS.map((item) => item.value).filter(
+      (item) => current.includes(item) || item === value,
+    )
+    settings.setExportNameFields(next)
+  }
+}
+
+function exportOne(
+  item: { title?: string; publishTime?: string; updatedAt?: number; createdAt?: number; id?: string },
+  html: string,
+): void {
+  const name = buildExportFileName(item, settings.exportNameFields)
+  downloadBlob(new Blob([draftToMarkdown(item.title || '', html)], { type: 'text/markdown;charset=utf-8' }), `${name}.md`)
+}
+
 function triggerImport(): void {
   mdInput.value?.click()
 }
@@ -327,11 +363,11 @@ async function exportSelected(): Promise<void> {
   exporting.value = true
   try {
     const files = items.map((item) => ({
-      name: item.title || '无标题文章',
+      name: buildExportFileName(item, settings.exportNameFields),
       content: draftToMarkdown(item.title, item.html),
     }))
     if (files.length === 1) {
-      downloadBlob(new Blob([files[0].content], { type: 'text/markdown;charset=utf-8' }), `${sanitizeFileName(files[0].name)}.md`)
+      downloadBlob(new Blob([files[0].content], { type: 'text/markdown;charset=utf-8' }), `${files[0].name}.md`)
     } else {
       downloadBlob(await draftsToZip(files), `halo-lite-writer-${new Date().toISOString().slice(0, 10)}.zip`)
     }
@@ -367,6 +403,12 @@ async function onDraftAction(action: ActionSheetAction): Promise<void> {
   }
   if (value === 'history') {
     showHistory.value = true
+    return
+  }
+  if (value === 'export') {
+    const d = selectedDraft.value
+    exportOne({ title: d.title, publishTime: d.publishTime, updatedAt: d.updatedAt, createdAt: d.createdAt, id: d.id }, d.html)
+    showSuccessToast('已导出')
     return
   }
   if (value !== 'delete') return
@@ -498,6 +540,20 @@ async function onRemoteAction(action: ActionSheetAction): Promise<void> {
   }
   const post = postOf(item)
   const name = post.metadata.name
+  if (value === 'export') {
+    const loading = showLoadingToast({ message: '正在读取文章…', forbidClick: true, duration: 0 })
+    try {
+      const html = await fetchPostContent(name, settings.config)
+      const ts = post.metadata.creationTimestamp ? new Date(post.metadata.creationTimestamp).getTime() : Date.now()
+      exportOne({ title: post.spec.title, publishTime: post.spec.publishTime, updatedAt: ts, createdAt: ts, id: name }, html)
+      showSuccessToast('已导出')
+    } catch (error) {
+      showFailToast(error instanceof Error ? error.message : '导出失败')
+    } finally {
+      loading.close()
+    }
+    return
+  }
   try {
     if (value === 'publish') {
       await publishRemotePost(name, settings.config)

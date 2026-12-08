@@ -34,15 +34,6 @@
         </RouterLink>
       </nav>
 
-      <RouterLink
-        :to="{ name: 'taxonomy' }"
-        class="mt-4 flex h-10 items-center gap-3 rounded-xl px-3 text-[13px] text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-800"
-        active-class="!font-medium !text-zinc-900"
-      >
-        <FolderTree :size="17" stroke-width="1.8" />
-        分类与标签
-      </RouterLink>
-
       <div class="mt-auto">
         <div class="rounded-xl border border-zinc-200/80 bg-white p-3 shadow-sm">
           <div class="flex items-center gap-2 text-xs font-medium text-zinc-600">
@@ -93,7 +84,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog } from 'vant'
-import { Files, FolderTree, House, Images, PenLine, Plus, Settings, Zap } from 'lucide-vue-next'
+import { Files, House, Images, PenLine, Plus, Settings, Zap } from 'lucide-vue-next'
 import PatDialog from './components/PatDialog.vue'
 import { useAuthStore } from './stores/auth'
 import { useDraftStore } from './stores/drafts'
