@@ -4,7 +4,7 @@ import { showFailToast, showLoadingToast, showSuccessToast } from 'vant'
 import type { Draft, DraftSnapshot, HaloPost, PendingAction, PostSettingsValue } from '../types'
 import { db, deleteDraftRecord, listDeletedDrafts, listDrafts, listSnapshots, saveDraftRecord } from '../db'
 import { createId, currentAccountOwner, hasDraftContent } from '../lib/utils'
-import { saveDraftToHalo, fetchPostContent, fetchRemotePosts, postVersion, unwrapListedPost } from '../lib/halo'
+import { deleteRemotePost, saveDraftToHalo, fetchPostContent, fetchRemotePosts, postVersion, unwrapListedPost } from '../lib/halo'
 import { scheduleAccountPush, syncAccountFromServer } from '../lib/accountSync'
 import { useSettingsStore } from './settings'
 
@@ -43,13 +43,20 @@ export const useDraftStore = defineStore('drafts', () => {
   /** 最近一次自动拉取远端草稿的时间：短时间内重复进入文章页不再重复请求。 */
   let lastPullAt = 0
   const MIN_PULL_INTERVAL = 60_000
+  /** 拉取进行中的标志：避免 onMounted / focus / syncAll 并发重入导致同一篇文章被导入两次。 */
+  let pulling = false
   /** 本地草稿列表：已发布且没有新改动的文章自动移出，统一在「Halo 文章」中管理。 */
   const activeDrafts = computed(() => drafts.value.filter((draft) => draft.syncStatus !== 'published'))
 
   async function refreshList(): Promise<void> {
     // 本地草稿按账号隔离，换号登录后看不到上一账号的内容。
-    drafts.value = (await listDrafts()).filter(visibleToCurrentAccount)
-    deletedDrafts.value = (await listDeletedDrafts()).filter(visibleToCurrentAccount)
+    // 按 id 去重兜底：正常情况下 IndexedDB 主键唯一不会重复，这里防御并发写入导致的内存列表重复。
+    const dedupe = (list: Draft[]) => {
+      const seen = new Set<string>()
+      return list.filter((draft) => (seen.has(draft.id) ? false : (seen.add(draft.id), true)))
+    }
+    drafts.value = dedupe((await listDrafts()).filter(visibleToCurrentAccount))
+    deletedDrafts.value = dedupe((await listDeletedDrafts()).filter(visibleToCurrentAccount))
   }
 
   function reset(): void {
@@ -182,9 +189,27 @@ export const useDraftStore = defineStore('drafts', () => {
     }
   }
 
+  /**
+   * 如果草稿曾经成功同步到 Halo（lastSyncedAt 存在），则删除 Halo 上的对应文章。
+   * best-effort：远端删除失败（已被删、网络等）不阻塞本地操作，静默忽略。
+   * 只有这样删除才能传播到其它端——否则 Halo 上的文章还在，另一端同步时会被重新导入。
+   */
+  async function deleteRemoteIfSynced(draft: Draft): Promise<void> {
+    if (!draft.lastSyncedAt || !draft.postName) return
+    const settings = useSettingsStore()
+    if (!settings.isConfigured) return
+    try {
+      await deleteRemotePost(draft.postName, settings.config)
+    } catch {
+      // 忽略：可能文章已在远端被删除，或网络异常，本地删除照常进行。
+    }
+  }
+
   async function removeDraft(id: string): Promise<void> {
     const draft = await db.drafts.get(id)
     if (draft) {
+      // 同步过的草稿删除时一并删除远端，让其它端同步消失。
+      await deleteRemoteIfSynced(draft)
       draft.deletedAt = Date.now()
       draft.updatedAt = Date.now()
       await saveDraftRecord(draft, false)
@@ -205,6 +230,9 @@ export const useDraftStore = defineStore('drafts', () => {
   }
 
   async function purgeDraft(id: string): Promise<void> {
+    const draft = await db.drafts.get(id)
+    // 彻底删除时也清理远端（若曾同步），避免其它端残留。
+    if (draft) await deleteRemoteIfSynced(draft)
     await deleteDraftRecord(id)
     scheduleAccountPush()
     await refreshList()
@@ -326,8 +354,10 @@ export const useDraftStore = defineStore('drafts', () => {
   }
 
   async function importRemotePost(post: HaloPost, html: string, activate = true): Promise<Draft> {
+    // 查重同时匹配 postName 与 slug：避免同一篇文章因 slug 命中了本地草稿、却又按 postName 新建出重复副本。
     const existing = await db.drafts
-      .filter((draft) => draft.postName === post.metadata.name && visibleToCurrentAccount(draft))
+      .filter((draft) => visibleToCurrentAccount(draft)
+        && (draft.postName === post.metadata.name || (!!post.spec.slug && draft.slug === post.spec.slug)))
       .first()
     const now = Date.now()
     const draft: Draft = {
@@ -375,10 +405,23 @@ export const useDraftStore = defineStore('drafts', () => {
     const settings = useSettingsStore()
     if (!settings.isConfigured) return { added: 0, updated: 0 }
     if (!force && Date.now() - lastPullAt < MIN_PULL_INTERVAL) return { added: 0, updated: 0 }
+    // 重入锁：onMounted / 窗口聚焦 / 手动同步可能并发触发，防止同一篇文章被导入两次。
+    if (pulling) return { added: 0, updated: 0 }
+    pulling = true
     lastPullAt = Date.now()
+    try {
+      return await pullRemoteDraftsCore(settings)
+    } finally {
+      // 无论成功或异常（如网络错误），都要释放锁，否则后续同步会被永久阻塞。
+      pulling = false
+    }
+  }
 
+  async function pullRemoteDraftsCore(settings: ReturnType<typeof useSettingsStore>): Promise<{ added: number; updated: number }> {
     const remote = await fetchRemotePosts(settings.config)
     const locals = (await db.drafts.toArray()).filter(visibleToCurrentAccount)
+    // 远端现存（未删除）文章名集合：用于删除对账。
+    const remoteNames = new Set<string>()
     const byName = new Map<string, Draft>()
     const bySlug = new Map<string, Draft>()
     for (const draft of locals) {
@@ -394,6 +437,7 @@ export const useDraftStore = defineStore('drafts', () => {
       } catch {
         continue
       }
+      remoteNames.add(post.metadata.name)
       // 已发布文章不自动导入，仍可在文章列表手动打开
       if (post.spec.publish) continue
       const local = byName.get(post.metadata.name) ?? bySlug.get(post.spec.slug) ?? null
@@ -405,7 +449,7 @@ export const useDraftStore = defineStore('drafts', () => {
       if (local && version && local.remoteVersion === version) continue
       candidates.push({ post, local, version })
     }
-    if (!candidates.length) return { added: 0, updated: 0 }
+    // 注意：即便没有需要新增/更新的候选，也要继续走删除对账，不能提前返回。
 
     const contents: (string | null)[] = new Array(candidates.length).fill(null)
     let cursor = 0
@@ -489,8 +533,34 @@ export const useDraftStore = defineStore('drafts', () => {
       if (currentDraft.value?.id === merged.id) Object.assign(currentDraft.value, clone(merged))
       updated += 1
     }
+    // 删除对账：Halo 上已经消失的文章，本机同步过的副本也要移入回收站。
+    await reconcileRemoteDeletions(remoteNames)
     await refreshList()
     return { added, updated }
+  }
+
+  /**
+   * 删除对账：Halo 上已经不存在的文章，本机曾经同步过的副本也要移入回收站。
+   * 这样在其它端（或直接在 Halo 后台）删除后，本端列表也会同步消失，不再残留。
+   * 只处理「已成功同步」的副本（lastSyncedAt 存在）：本地新建尚未推送的草稿 Halo 上本就没有，不能误删。
+   */
+  async function reconcileRemoteDeletions(remoteNames: Set<string>): Promise<number> {
+    const locals = (await db.drafts.toArray()).filter(visibleToCurrentAccount)
+    let removed = 0
+    for (const draft of locals) {
+      if (draft.deletedAt) continue
+      if (!draft.lastSyncedAt) continue
+      if (draft.syncStatus !== 'saved' && draft.syncStatus !== 'published') continue
+      if (remoteNames.has(draft.postName)) continue
+      // 正在编辑的不自动移走，避免打断用户；下次同步再处理。
+      if (currentDraft.value?.id === draft.id) continue
+      const trashed: Draft = { ...clone(draft), deletedAt: Date.now(), updatedAt: Date.now() }
+      await saveDraftRecord(trashed, false)
+      if (currentDraft.value?.id === trashed.id) Object.assign(currentDraft.value, trashed)
+      removed += 1
+    }
+    if (removed) scheduleAccountPush()
+    return removed
   }
 
   /** 草稿箱一键同步：先推送本地未同步草稿，再拉取远端草稿与更新。 */

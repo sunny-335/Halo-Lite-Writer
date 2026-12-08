@@ -201,6 +201,19 @@ export async function pullAccountState(): Promise<boolean> {
     index.configStamp = item.updatedAt
   }
 
+  // 彻底删除跨端传播：服务器已不存在、但本机索引里曾同步过的草稿，说明在其它端被彻底删除，本机也清除。
+  // 只清除已与云端一致（无未保存改动）的副本，避免覆盖正在编辑的内容。
+  const serverKeys = new Set(items.filter((item) => item.kind === 'draft').map((item) => item.key))
+  const allLocal = await db.drafts.toArray()
+  for (const draft of allLocal) {
+    if (!index.drafts[draft.id]) continue
+    if (serverKeys.has(draft.id)) continue
+    if (draft.syncStatus !== 'saved' && draft.syncStatus !== 'published') continue
+    await db.drafts.delete(draft.id)
+    delete index.drafts[draft.id]
+    changed = true
+  }
+
   writeIndex(active.fingerprint, index)
   return changed
 }
