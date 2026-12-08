@@ -1,4 +1,5 @@
 import { haloRequest } from './halo'
+import { createId } from './utils'
 import type { HaloListResult, HaloSettings } from '../types'
 
 /** 瞬间插件（plugin-moments）的控制台接口，路径与插件源码 MomentEndpoint 保持一致。 */
@@ -12,7 +13,9 @@ export interface MomentMedia {
 }
 
 export interface HaloMoment {
-  metadata: { name: string; creationTimestamp?: string }
+  apiVersion?: string
+  kind?: string
+  metadata: { name: string; creationTimestamp?: string; version?: number; [key: string]: unknown }
   spec: {
     content: { raw?: string; html?: string; medium?: MomentMedia[] }
     releaseTime?: string
@@ -65,30 +68,63 @@ export async function fetchMoments(
   )
 }
 
-export interface CreateMomentInput {
+export interface MomentPayload {
   html: string
   raw: string
-  owner: string
   visible: 'PUBLIC' | 'PRIVATE'
+  releaseTime: string
   medium?: MomentMedia[]
   tags?: string[]
 }
 
-export async function createMoment(settings: HaloSettings, input: CreateMomentInput): Promise<void> {
+export async function createMoment(
+  settings: HaloSettings,
+  input: MomentPayload & { owner: string },
+): Promise<void> {
   await haloRequest(`${MOMENTS_API}/moments`, settings, {
     method: 'POST',
     body: {
       apiVersion: 'moment.halo.run/v1alpha1',
       kind: 'Moment',
-      metadata: { name: crypto.randomUUID() },
+      metadata: { name: createId() },
       spec: {
         content: { raw: input.raw, html: input.html, medium: input.medium ?? [] },
         owner: input.owner,
         visible: input.visible,
-        releaseTime: new Date().toISOString(),
+        releaseTime: input.releaseTime,
         tags: input.tags ?? [],
       },
     },
+  })
+}
+
+/**
+ * 修改已发布的瞬间：控制台接口没有更新方法，需要走扩展资源的 PUT。
+ * 必须回传列表里拿到的完整对象（含 metadata.version），否则会触发版本冲突。
+ */
+export async function updateMoment(
+  settings: HaloSettings,
+  moment: HaloMoment,
+  input: MomentPayload,
+): Promise<void> {
+  const body: HaloMoment = {
+    ...moment,
+    spec: {
+      ...moment.spec,
+      content: {
+        ...moment.spec.content,
+        raw: input.raw,
+        html: input.html,
+        medium: input.medium ?? [],
+      },
+      visible: input.visible,
+      releaseTime: input.releaseTime,
+      tags: input.tags ?? moment.spec.tags ?? [],
+    },
+  }
+  await haloRequest(`${MOMENT_EXTENSION_API}/${encodeURIComponent(moment.metadata.name)}`, settings, {
+    method: 'PUT',
+    body,
   })
 }
 

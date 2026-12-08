@@ -98,7 +98,7 @@
           <div><h2 class="text-sm font-semibold">{{ libraryTitle }}</h2><p class="mt-0.5 text-[11px] text-zinc-400">从 Halo 附件库选择，或上传新文件</p></div>
           <button type="button" class="header-icon" aria-label="关闭附件库" @click="showAttachmentLibrary = false"><X :size="20" /></button>
         </header>
-        <AttachmentLibrary selectable :media-kind="libraryMediaKind" @select="selectLibraryAttachment" />
+        <AttachmentLibrary selectable :media-kind="libraryMediaKind" :selected-urls="librarySelectedUrls" @select="selectLibraryAttachment" />
       </div>
     </van-popup>
 
@@ -159,6 +159,8 @@ const scrollContainer = ref<HTMLElement>()
 const attachmentInput = ref<HTMLInputElement>()
 const showPostSettings = ref(false)
 const showAttachmentLibrary = ref(false)
+/** 附件库中已经选过的地址：再次打开时这些附件显示为「已选择」。 */
+const librarySelectedUrls = ref<string[]>([])
 const showLinkDialog = ref(false)
 const showSearch = ref(false)
 const slashMenu = ref<HTMLElement>()
@@ -708,6 +710,7 @@ function openImageLibrary(position: number): void {
   imageTargetPosition = position
   galleryTargetPosition = null
   mediaTargetPosition = null
+  librarySelectedUrls.value = []
   showAttachmentLibrary.value = true
 }
 
@@ -720,6 +723,10 @@ function openGalleryLibrary(position: number): void {
   galleryTargetPosition = position
   imageTargetPosition = null
   mediaTargetPosition = null
+  // 图片集中已有的图片在附件库中标记为「已选择」，避免重复添加。
+  const node = editor.value?.state.doc.nodeAt(position)
+  const images = (node?.attrs.images ?? []) as GalleryImage[]
+  librarySelectedUrls.value = images.map((item) => item.src).filter(Boolean)
   showAttachmentLibrary.value = true
 }
 
@@ -732,6 +739,7 @@ function openMediaLibrary(position: number, mode: 'audio' | 'video'): void {
   mediaTargetPosition = position
   imageTargetPosition = null
   galleryTargetPosition = null
+  librarySelectedUrls.value = []
   showAttachmentLibrary.value = true
 }
 
@@ -769,6 +777,7 @@ function selectLibraryAttachment(attachment: HaloAttachment, url: string): void 
       if (node?.type.name === 'galleryBlock') {
         const images = [...((node.attrs.images ?? []) as GalleryImage[]), { src: url, alt, aspectRatio: 0 }]
         editor.value.chain().focus().setNodeSelection(galleryTargetPosition).updateAttributes('galleryBlock', { images }).run()
+        if (!librarySelectedUrls.value.includes(url)) librarySelectedUrls.value = [...librarySelectedUrls.value, url]
         showSuccessToast('已添加到图片集')
         return
       }

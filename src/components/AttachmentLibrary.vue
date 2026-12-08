@@ -27,9 +27,10 @@
           <article
             v-for="card in cards"
             :key="card.raw.metadata.name"
-            class="attachment-card group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition hover:border-zinc-400"
-            :class="{ 'cursor-pointer': selectable }"
-            @click="selectable ? select(card.raw) : openPreview(card.raw)"
+            class="attachment-card group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition"
+            :class="isSelected(card) ? 'border-zinc-200 opacity-70' : 'hover:border-zinc-400'"
+            :style="selectable && !isSelected(card) ? 'cursor:pointer' : ''"
+            @click="onCardClick(card)"
           >
             <div class="relative flex aspect-square items-center justify-center overflow-hidden bg-zinc-100">
               <img v-if="card.image && card.thumb" :src="card.thumb" :alt="card.name" loading="lazy" decoding="async" class="h-full w-full object-cover" />
@@ -42,7 +43,13 @@
                 <span class="mt-1 text-[10px]">音频</span>
               </div>
               <FileText v-else :size="38" stroke-width="1.3" class="text-zinc-300" />
-              <span v-if="selectable" class="absolute inset-x-3 bottom-3 flex h-9 items-center justify-center rounded-lg bg-zinc-900/90 text-xs font-medium text-white opacity-100 sm:opacity-0 sm:transition sm:group-hover:opacity-100">选择</span>
+              <!-- 已选择：灰色蒙版遮住预览图，底部按钮变为「已选择」，点击无效 -->
+              <span v-if="isSelected(card)" class="absolute inset-0 bg-zinc-100/70 backdrop-grayscale" />
+              <span
+                v-if="selectable"
+                class="absolute inset-x-3 bottom-3 flex h-9 items-center justify-center rounded-lg text-xs font-medium text-white"
+                :class="isSelected(card) ? 'bg-zinc-500/85' : 'bg-zinc-900/90 opacity-100 sm:opacity-0 sm:transition sm:group-hover:opacity-100'"
+              >{{ isSelected(card) ? '已选择' : '选择' }}</span>
               <span v-else-if="card.image || card.video || card.audio" class="absolute inset-0 flex items-center justify-center bg-zinc-900/0 transition group-hover:bg-zinc-900/20">
                 <ZoomIn :size="22" class="text-white opacity-0 drop-shadow transition group-hover:opacity-100" />
               </span>
@@ -117,7 +124,9 @@ const props = withDefaults(defineProps<{
   selectable?: boolean
   /** 限定可选媒体类型：图片 / 视频 / 音频；不传则显示全部附件 */
   mediaKind?: 'image' | 'video' | 'audio'
-}>(), { selectable: false, mediaKind: undefined })
+  /** 已经选中的附件地址，选中后不再允许重复选择 */
+  selectedUrls?: string[]
+}>(), { selectable: false, mediaKind: undefined, selectedUrls: () => [] })
 
 const emit = defineEmits<{ select: [attachment: HaloAttachment, url: string] }>()
 const settings = useSettingsStore()
@@ -332,6 +341,33 @@ function select(attachment: HaloAttachment): void {
     return
   }
   emit('select', attachment, url)
+}
+
+function urlKey(url: string): string {
+  if (!url) return ''
+  try {
+    return new URL(url, window.location.origin).pathname
+  } catch {
+    return url
+  }
+}
+
+function isSelected(card: AttachmentCard): boolean {
+  if (!props.selectable || !card.url) return false
+  const key = urlKey(card.url)
+  return props.selectedUrls.some((url) => urlKey(url) === key)
+}
+
+function onCardClick(card: AttachmentCard): void {
+  if (props.selectable) {
+    if (isSelected(card)) {
+      showFailToast('该附件已选择')
+      return
+    }
+    select(card.raw)
+    return
+  }
+  openPreview(card.raw)
 }
 
 async function copyUrl(attachment: HaloAttachment): Promise<void> {
