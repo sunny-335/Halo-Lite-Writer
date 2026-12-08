@@ -33,10 +33,13 @@
     "@uppy/xhr-upload": "^4.3.3",
     "dexie": "^4.0.11",
     "jsencrypt": "^3.5.4",
+    "jszip": "^3.10.2",
     "lucide-vue-next": "^0.468.0",
+    "marked": "^18.4.1",
     "pinia": "^2.3.0",
     "sortablejs": "^1.15.6",
     "transliteration": "^2.3.5",
+    "turndown": "^7.2.5",
     "vant": "^4.9.14",
     "vue": "^3.5.13",
     "vue-router": "^4.5.0"
@@ -44,6 +47,7 @@
   "devDependencies": {
     "@types/node": "^22.10.2",
     "@types/sortablejs": "^1.15.8",
+    "@types/turndown": "^5.0.6",
     "@vant/auto-import-resolver": "^1.2.1",
     "@vitejs/plugin-vue": "^5.2.1",
     "autoprefixer": "^10.4.20",

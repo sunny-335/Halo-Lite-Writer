@@ -10,7 +10,14 @@
   >
     <button type="button" class="handle-button" aria-label="在下方添加块" title="在下方添加块" @mousedown.prevent @click="addBelow"><Plus :size="15" /></button>
     <div class="relative">
-      <button type="button" class="handle-button cursor-grab" aria-label="块操作" title="块操作" @mousedown.prevent @click="showMenu = !showMenu"><GripVertical :size="15" /></button>
+      <button
+        type="button"
+        class="handle-button cursor-grab active:cursor-grabbing"
+        aria-label="块操作（可拖动排序）"
+        title="块操作：点击打开菜单，按住拖动可调整位置"
+        @mousedown.prevent="onGripMouseDown"
+        @click="onGripClick"
+      ><GripVertical :size="15" /></button>
       <div
         v-if="showMenu"
         class="absolute left-0 top-8 w-40 rounded-xl border border-zinc-200 bg-white p-1 shadow-xl"
@@ -24,6 +31,12 @@
       </div>
     </div>
   </div>
+  <!-- 拖动排序时的落点指示线 -->
+  <div
+    v-if="dropVisible"
+    class="pointer-events-none fixed z-30 h-0.5 rounded-full bg-blue-500"
+    :style="{ left: `${dropLeft}px`, top: `${dropTop}px`, width: `${dropWidth}px` }"
+  />
 </template>
 
 <script setup lang="ts">
@@ -40,6 +53,16 @@ const showMenu = ref(false)
 const left = ref(0)
 const top = ref(0)
 const currentPos = ref(0)
+/** 拖动排序状态 */
+const dragging = ref(false)
+const dropVisible = ref(false)
+const dropTop = ref(0)
+const dropLeft = ref(0)
+const dropWidth = ref(0)
+let dragStartY = 0
+let dragMoved = false
+let justDragged = false
+let dropIndex = 0
 
 let host: HTMLElement | null = null
 let hideTimer: ReturnType<typeof setTimeout> | null = null
@@ -128,8 +151,89 @@ function applyPointer(event: MouseEvent): void {
 }
 
 /** mousemove 触发非常频繁，统一收敛到一帧内只做一次布局计算。 */
+/** 顶层块的位置与矩形，拖动排序时用于计算落点。 */
+function topLevelBlocks(): { pos: number; rect: DOMRect }[] {
+  const view = props.editor.view
+  const children = Array.from(view.dom.children) as HTMLElement[]
+  const positions: number[] = []
+  view.state.doc.forEach((_node, offset) => positions.push(offset))
+  return children.slice(0, positions.length).map((child, index) => ({
+    pos: positions[index],
+    rect: child.getBoundingClientRect(),
+  }))
+}
+
+function onGripMouseDown(event: MouseEvent): void {
+  if (event.button !== 0) return
+  event.preventDefault()
+  dragStartY = event.clientY
+  dragMoved = false
+  dragging.value = true
+  document.addEventListener('mousemove', onDragMove)
+  document.addEventListener('mouseup', onDragEnd)
+}
+
+function onDragMove(event: MouseEvent): void {
+  if (!dragging.value) return
+  if (!dragMoved && Math.abs(event.clientY - dragStartY) < 4) return
+  dragMoved = true
+  const blocks = topLevelBlocks()
+  if (!blocks.length) return
+  let index = blocks.length
+  for (let i = 0; i < blocks.length; i += 1) {
+    if (event.clientY < blocks[i].rect.top + blocks[i].rect.height / 2) {
+      index = i
+      break
+    }
+  }
+  dropIndex = index
+  const boundary = index < blocks.length ? blocks[index].rect.top : blocks[blocks.length - 1].rect.bottom
+  dropTop.value = Math.round(boundary - 1)
+  dropLeft.value = Math.round(blocks[0].rect.left)
+  dropWidth.value = Math.round(blocks[0].rect.width)
+  dropVisible.value = true
+}
+
+function onDragEnd(): void {
+  document.removeEventListener('mousemove', onDragMove)
+  document.removeEventListener('mouseup', onDragEnd)
+  dragging.value = false
+  dropVisible.value = false
+  if (!dragMoved) return
+  dragMoved = false
+  // click 事件会紧跟 mouseup 触发，这里标记一下避免误开菜单。
+  justDragged = true
+  window.setTimeout(() => { justDragged = false }, 0)
+  moveTo(dropIndex)
+}
+
+/** 把当前块移动到第 index 个块之前（index 等于块数量时移到末尾）。 */
+function moveTo(index: number): void {
+  const instance = props.editor
+  const doc = instance.state.doc
+  const node = doc.nodeAt(currentPos.value)
+  if (!node) return
+  const from = currentPos.value
+  const positions: number[] = []
+  doc.forEach((_child, offset) => positions.push(offset))
+  const originalIndex = positions.indexOf(from)
+  if (originalIndex < 0) return
+  let target = index >= positions.length ? doc.content.size : positions[Math.max(0, index)]
+  const size = node.nodeSize
+  if (target > from) target -= size
+  if (target === from) return
+  instance.chain().deleteRange({ from, to: from + size }).insertContentAt(target, node.toJSON()).run()
+  currentPos.value = target
+  hideNow()
+}
+
+function onGripClick(): void {
+  if (justDragged) return
+  showMenu.value = !showMenu.value
+}
+
 function onMouseMove(event: MouseEvent): void {
-  if (showMenu.value) return
+  if (showMenu.value || dragging.value) return
   const target = event.target as HTMLElement | null
   // 鼠标在手柄自身（含菜单）上时不刷新位置、不隐藏。
   if (target && root.value?.contains(target)) return
@@ -240,6 +344,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   clearHideTimer()
   if (frame) cancelAnimationFrame(frame)
+  document.removeEventListener('mousemove', onDragMove)
+  document.removeEventListener('mouseup', onDragEnd)
   host?.removeEventListener('mousemove', onMouseMove)
   host?.removeEventListener('mouseleave', scheduleHide)
   document.removeEventListener('click', onDocClick)

@@ -7,7 +7,7 @@
       <van-loading size="14" /> 正在上传 {{ uploadProgress }}%
     </div>
 
-    <div class="no-scrollbar mx-auto flex h-[52px] max-w-4xl items-center gap-0 overflow-x-auto px-2 md:h-auto md:flex-wrap md:overflow-visible md:py-1">
+    <div v-if="!state.table" class="no-scrollbar mx-auto flex h-[52px] max-w-4xl items-center gap-0 overflow-x-auto px-2 md:h-auto md:flex-wrap md:overflow-visible md:py-1">
       <button type="button" class="toolbar-button" aria-label="撤回" title="撤回" :disabled="!state.canUndo" @mousedown.prevent @click="emit('command', 'undo')"><Undo2 :size="19" /></button>
       <button type="button" class="toolbar-button" aria-label="重做" title="重做" :disabled="!state.canRedo" @mousedown.prevent @click="emit('command', 'redo')"><Redo2 :size="19" /></button>
       <span class="toolbar-divider" />
@@ -54,6 +54,7 @@
       </button>
       <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.quote }" aria-label="引用块" :aria-pressed="state.quote" title="引用块" @mousedown.prevent @click="emit('command', 'quote')"><TextQuote :size="19" /></button>
       <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.codeBlock }" aria-label="代码块" :aria-pressed="state.codeBlock" title="代码块" @mousedown.prevent @click="emit('command', 'codeBlock')"><SquareCode :size="19" /></button>
+      <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.inlineCode }" aria-label="行内代码" :aria-pressed="state.inlineCode" title="行内代码" @mousedown.prevent @click="emit('command', 'inlineCode')"><Code :size="18" /></button>
       <button type="button" class="toolbar-button toolbar-menu" aria-label="对齐方式" title="对齐方式" @mousedown.prevent @click="showAlignments = true">
         <component :is="alignmentIcon" :size="19" />
         <ChevronDown :size="11" class="text-zinc-400" />
@@ -67,6 +68,23 @@
       </button>
       <button type="button" class="toolbar-button" :class="{ 'toolbar-active': state.table }" :aria-label="state.table ? '表格操作' : '插入表格'" :title="state.table ? '表格操作' : '插入表格'" @mousedown.prevent @click="onTable"><Table2 :size="19" /></button>
       <button type="button" class="toolbar-button" aria-label="分割线" title="分割线" @mousedown.prevent @click="emit('command', 'horizontalRule')"><Minus :size="19" /></button>
+    </div>
+
+    <!-- 光标在表格内时，工具栏切换为表格专属操作 -->
+    <div v-else class="no-scrollbar mx-auto flex h-[52px] max-w-4xl items-center gap-1 overflow-x-auto px-2 md:h-auto md:flex-wrap md:py-1">
+      <span class="mr-1 flex shrink-0 items-center gap-1.5 pl-1 text-[11px] font-medium text-zinc-500"><Table2 :size="15" /> 表格</span>
+      <button type="button" class="table-tool" @mousedown.prevent @click="emit('command', 'addRowBefore')"><ArrowUpToLine :size="15" /> 上方行</button>
+      <button type="button" class="table-tool" @mousedown.prevent @click="emit('command', 'addRowAfter')"><ArrowDownToLine :size="15" /> 下方行</button>
+      <button type="button" class="table-tool" @mousedown.prevent @click="emit('command', 'addColumnBefore')"><ArrowLeftToLine :size="15" /> 左侧列</button>
+      <button type="button" class="table-tool" @mousedown.prevent @click="emit('command', 'addColumnAfter')"><ArrowRightToLine :size="15" /> 右侧列</button>
+      <span class="toolbar-divider" />
+      <button type="button" class="table-tool" @mousedown.prevent @click="emit('command', 'deleteRow')"><Trash2 :size="15" /> 删行</button>
+      <button type="button" class="table-tool" @mousedown.prevent @click="emit('command', 'deleteColumn')"><Trash2 :size="15" /> 删列</button>
+      <span class="toolbar-divider" />
+      <button type="button" class="table-tool" @mousedown.prevent @click="emit('command', 'mergeCells')"><Merge :size="15" /> 合并</button>
+      <button type="button" class="table-tool" @mousedown.prevent @click="emit('command', 'splitCell')"><Split :size="15" /> 拆分</button>
+      <button type="button" class="table-tool" @mousedown.prevent @click="emit('command', 'toggleHeaderRow')"><Rows3 :size="15" /> 表头</button>
+      <button type="button" class="table-tool text-red-500" @mousedown.prevent @click="emit('command', 'deleteTable')"><Trash2 :size="15" /> 删除表格</button>
     </div>
 
     <van-action-sheet v-model:show="showHeadings" :actions="headingActions" cancel-text="取消" close-on-click-action title="标题级别" teleport="body" @select="onHeadingSelect" />
@@ -118,10 +136,10 @@
 import { computed, ref, type Component } from 'vue'
 import type { ActionSheetAction } from 'vant'
 import {
-  AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, ChevronDown, Clapperboard, Heading,
-  Highlighter, ImagePlus, Italic, Link2, List, Minus, Paintbrush, Palette, Redo2,
-  RemoveFormatting, Rows3, Search, SquareCode, Strikethrough, Subscript, Superscript, Table2,
-  TextQuote, Type, Underline, Undo2,
+  AlignCenter, AlignJustify, AlignLeft, AlignRight, ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine,
+  ArrowUpToLine, Bold, ChevronDown, Clapperboard, Code, Heading, Highlighter, ImagePlus, Italic,
+  Link2, List, Merge, Minus, Paintbrush, Palette, Redo2, RemoveFormatting, Rows3, Search, Split,
+  SquareCode, Strikethrough, Subscript, Superscript, Table2, TextQuote, Trash2, Type, Underline, Undo2,
 } from 'lucide-vue-next'
 import ColorPalette from './ColorPalette.vue'
 import type { EditorCommand, EditorToolbarState } from '../types'
@@ -286,6 +304,10 @@ function chooseHighlight(color: string): void {
 
 .toolbar-menu {
   @apply w-auto min-w-11 flex-row gap-1 px-2;
+}
+
+.table-tool {
+  @apply flex h-9 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-medium text-zinc-600 transition hover:bg-zinc-100 hover:text-zinc-900 md:h-8;
 }
 
 .toolbar-active {

@@ -141,6 +141,19 @@ async function retryPendingSync() {
   await draftsStore.retryFailed()
 }
 
+/**
+ * 浏览器重新获得焦点或标签页重新可见时，自动从 Halo 拉一次最新内容，
+ * 这样在其它设备/网页端改完草稿，切回来就能看到，不用手动刷新。
+ */
+function refreshFromRemote(): void {
+  if (!auth.loggedIn) return
+  void draftsStore.syncFromRemote()
+}
+
+function onVisibilityChange(): void {
+  if (document.visibilityState === 'visible') refreshFromRemote()
+}
+
 async function logout(): Promise<void> {
   try {
     await showConfirmDialog({
@@ -171,6 +184,8 @@ watch(
     await draftsStore.initialize()
     void momentsStore.detect()
     window.addEventListener('online', retryPendingSync)
+    window.addEventListener('focus', refreshFromRemote)
+    document.addEventListener('visibilitychange', onVisibilityChange)
 
     const recoverable = draftsStore.drafts.find(
       (draft) => ['local', 'error'].includes(draft.syncStatus) && hasDraftContent(draft.title, draft.html),
@@ -197,6 +212,8 @@ watch(
 
 onBeforeUnmount(() => {
   window.removeEventListener('online', retryPendingSync)
+  window.removeEventListener('focus', refreshFromRemote)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 </script>
 

@@ -13,8 +13,35 @@
         <button type="button" class="media-action media-action-primary" @click="applyEmbed">嵌入</button>
         <button v-if="node.attrs.src" type="button" class="media-action text-red-500" @click="deleteNode">删除</button>
       </div>
-      <div v-if="node.attrs.src" class="mt-2 overflow-hidden rounded-lg border border-zinc-100 bg-zinc-50">
-        <iframe :src="node.attrs.src" :height="node.attrs.height || 480" class="w-full border-0" loading="lazy" referrerpolicy="no-referrer" allowfullscreen />
+      <div v-if="node.attrs.src" class="mt-2 overflow-hidden rounded-lg border border-zinc-100 bg-zinc-50" :style="frameStyle">
+        <iframe :src="node.attrs.src" :height="node.attrs.height || 480" class="block w-full border-0" loading="lazy" referrerpolicy="no-referrer" allowfullscreen />
+      </div>
+      <div v-if="node.attrs.src" class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] text-zinc-500">
+        <label class="flex items-center gap-1.5">对齐
+          <select :value="node.attrs.align || 'center'" class="media-select" aria-label="嵌入对齐方式" @change="setAttr('align', $event)">
+            <option value="left">左对齐</option>
+            <option value="center">居中</option>
+            <option value="right">右对齐</option>
+          </select>
+        </label>
+        <label class="flex items-center gap-1.5">尺寸
+          <select :value="node.attrs.size || 'large'" class="media-select" aria-label="嵌入尺寸" @change="setAttr('size', $event)">
+            <option value="large">大</option>
+            <option value="medium">中</option>
+            <option value="small">小</option>
+          </select>
+        </label>
+        <label class="flex items-center gap-1.5">高度
+          <input
+            :value="node.attrs.height || 480"
+            type="number"
+            min="120"
+            max="1200"
+            class="media-select w-20 px-1.5"
+            aria-label="嵌入高度"
+            @change="setNumber('height', $event)"
+          /> px
+        </label>
       </div>
       <p v-else class="mt-2 rounded-lg bg-zinc-50 px-3 py-4 text-center text-xs text-zinc-400">输入地址后点击嵌入，支持 YouTube、Bilibili 等允许 iframe 的页面。</p>
     </div>
@@ -74,7 +101,8 @@
             <option value="right">右对齐</option>
           </select>
         </label>
-        <label class="flex items-center gap-1.5">尺寸
+        <!-- 音频在 Halo 中只有整行一种尺寸，不再提供尺寸设置 -->
+        <label v-if="!isAudio" class="flex items-center gap-1.5">尺寸
           <select :value="node.attrs.size || 'large'" class="media-select" aria-label="媒体尺寸" @change="setAttr('size', $event)">
             <option value="large">大</option>
             <option value="medium">中</option>
@@ -118,6 +146,12 @@ function toggle(key: string, event: Event): void {
 
 function setAttr(key: string, event: Event): void {
   props.updateAttributes({ [key]: (event.target as HTMLSelectElement).value })
+}
+
+function setNumber(key: string, event: Event): void {
+  const raw = Number((event.target as HTMLInputElement).value)
+  const value = Math.min(1200, Math.max(120, Number.isNaN(raw) ? 480 : raw))
+  props.updateAttributes({ [key]: value })
 }
 
 function updateCaption(event: Event): void {

@@ -9,6 +9,12 @@
         <button type="button" class="icon-button" aria-label="分类与标签" title="分类与标签" @click="router.push({ name: 'taxonomy' })">
           <FolderTree :size="18" />
         </button>
+        <button v-if="tab === 'local'" type="button" class="icon-button" aria-label="导入 Markdown" title="导入 Markdown 文件" :disabled="importing" @click="triggerImport">
+          <FileUp :size="18" />
+        </button>
+        <button v-if="tab === 'local'" type="button" class="icon-button" :class="{ '!bg-zinc-900 !text-white' : exportMode }" aria-label="导出 Markdown" title="批量导出为 Markdown（.zip）" :disabled="exporting" @click="toggleExportMode">
+          <Package :size="18" />
+        </button>
         <button v-if="tab === 'local' && settings.isConfigured" type="button" class="icon-button" aria-label="同步草稿" title="推送本地草稿到 Halo，并拉取其它设备的草稿" :disabled="syncing" @click="syncAll">
           <RefreshCw :size="18" :class="{ 'animate-spin': syncing }" />
         </button>
@@ -36,6 +42,20 @@
         </div>
 
         <template v-if="tab === 'local'">
+          <input ref="mdInput" type="file" accept=".md,.markdown,text/markdown" multiple class="hidden" @change="onImportFiles" />
+
+          <div v-if="exportMode" class="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-zinc-200 bg-white p-3 shadow-sm">
+            <span class="text-xs font-medium text-zinc-600">已选 {{ selectedIds.length }} / {{ store.activeDrafts.length }}</span>
+            <button type="button" class="h-8 rounded-lg border border-zinc-200 px-3 text-[11px] text-zinc-600 hover:bg-zinc-50" @click="selectAll">全选</button>
+            <button type="button" class="h-8 rounded-lg border border-zinc-200 px-3 text-[11px] text-zinc-600 hover:bg-zinc-50" @click="selectedIds = []">清空</button>
+            <div class="ml-auto flex items-center gap-2">
+              <button type="button" class="h-8 rounded-lg px-3 text-[11px] text-zinc-500 hover:bg-zinc-50" @click="toggleExportMode">取消</button>
+              <button type="button" class="h-8 rounded-lg bg-zinc-900 px-4 text-[11px] font-medium text-white disabled:opacity-40" :disabled="exporting || !selectedIds.length" @click="exportSelected">
+                {{ exporting ? '导出中…' : '导出 .zip' }}
+              </button>
+            </div>
+          </div>
+
           <van-empty v-if="store.activeDrafts.length === 0" image-size="88" description="还没有草稿，开始写点什么吧">
             <button type="button" class="mt-2 h-10 rounded-xl bg-zinc-900 px-5 text-xs font-medium text-white" @click="newDraft">新建文章</button>
           </van-empty>
@@ -44,13 +64,23 @@
               v-for="item in store.activeDrafts"
               :key="item.id"
               class="group min-w-0 cursor-pointer overflow-hidden rounded-xl border border-zinc-200/80 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-zinc-300"
+              :class="{ '!border-zinc-900 ring-1 ring-zinc-900': exportMode && isSelected(item.id) }"
               tabindex="0"
-              @click="openDraft(item.id)"
-              @keydown.enter="openDraft(item.id)"
+              @click="exportMode ? toggleSelect(item.id) : openDraft(item.id)"
+              @keydown.enter="exportMode ? toggleSelect(item.id) : openDraft(item.id)"
             >
               <div class="flex items-start justify-between gap-3">
                 <div class="min-w-0">
-                  <SyncStatus :status="item.syncStatus" />
+                  <div class="flex items-center gap-2">
+                    <span
+                      v-if="exportMode"
+                      class="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition"
+                      :class="isSelected(item.id) ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-300 bg-white'"
+                    >
+                      <Check v-if="isSelected(item.id)" :size="13" />
+                    </span>
+                    <SyncStatus :status="item.syncStatus" />
+                  </div>
                   <h2 class="mt-3 truncate text-base font-semibold tracking-tight text-zinc-900">{{ item.title || '无标题文章' }}</h2>
                 </div>
                 <button type="button" class="icon-button -mr-2 -mt-2 shrink-0" aria-label="更多操作" @click.stop="moreActions(item)">
@@ -166,7 +196,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { ActionSheetAction } from 'vant'
 import { showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast, showToast } from 'vant'
-import { ArrowRight, CloudOff, CloudUpload, ExternalLink, FolderTree, MoreHorizontal, Plus, RefreshCw, RotateCcw, SquarePen, Trash2 } from 'lucide-vue-next'
+import { ArrowRight, Check, CloudOff, CloudUpload, ExternalLink, FileUp, FolderTree, MoreHorizontal, Package, Plus, RefreshCw, RotateCcw, SquarePen, Trash2 } from 'lucide-vue-next'
 
 type DraftAction = ActionSheetAction & { value: 'settings' | 'history' | 'delete' }
 type RemoteAction = ActionSheetAction & { value: 'edit' | 'publish' | 'unpublish' | 'delete' }
@@ -175,6 +205,7 @@ import PostSettingsDialog from '../components/PostSettingsDialog.vue'
 import SyncStatus from '../components/SyncStatus.vue'
 import type { Draft, HaloTaxonomy, ListedPost, PostSettingsValue } from '../types'
 import { excerpt, formatDate, normalizeSiteUrl } from '../lib/utils'
+import { downloadBlob, draftToMarkdown, draftsToZip, markdownToDraft, sanitizeFileName } from '../lib/markdown'
 import {
   deleteRemotePost,
   fetchPostContent,
@@ -192,6 +223,11 @@ const route = useRoute()
 const store = useDraftStore()
 const settings = useSettingsStore()
 const tab = ref<'local' | 'remote' | 'trash'>('local')
+const exportMode = ref(false)
+const selectedIds = ref<string[]>([])
+const importing = ref(false)
+const exporting = ref(false)
+const mdInput = ref<HTMLInputElement | null>(null)
 const remotePosts = ref<ListedPost[]>([])
 const remoteLoading = ref(false)
 const showActions = ref(false)
@@ -235,8 +271,80 @@ async function newDraft(): Promise<void> {
   await router.push({ name: 'editor', query: { id: draft.id } })
 }
 
-async function openDraft(id: string): Promise<void> {
+function isSelected(id: string): boolean {
+  return selectedIds.value.includes(id)
+}
+
+function toggleSelect(id: string): void {
+  selectedIds.value = isSelected(id)
+    ? selectedIds.value.filter((item) => item !== id)
+    : [...selectedIds.value, id]
+}
+
+function selectAll(): void {
+  selectedIds.value = store.activeDrafts.map((item) => item.id)
+}
+
+function toggleExportMode(): void {
+  exportMode.value = !exportMode.value
+  if (exportMode.value) selectedIds.value = []
+}
+
+function triggerImport(): void {
+  mdInput.value?.click()
+}
+
+async function onImportFiles(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  if (!files.length) return
+  importing.value = true
+  let count = 0
   try {
+    for (const file of files) {
+      const text = await file.text()
+      const fallback = file.name.replace(/\.(md|markdown|txt)$/i, '')
+      const { title, html } = markdownToDraft(text, fallback)
+      await store.importDraft({ title, html })
+      count += 1
+    }
+    tab.value = 'local'
+    showSuccessToast(`已导入 ${count} 篇文章`)
+  } catch (error) {
+    showFailToast(error instanceof Error ? error.message : '导入失败')
+  } finally {
+    importing.value = false
+  }
+}
+
+async function exportSelected(): Promise<void> {
+  const items = store.activeDrafts.filter((item) => isSelected(item.id))
+  if (!items.length) {
+    showFailToast('请先选择要导出的文章')
+    return
+  }
+  exporting.value = true
+  try {
+    const files = items.map((item) => ({
+      name: item.title || '无标题文章',
+      content: draftToMarkdown(item.title, item.html),
+    }))
+    if (files.length === 1) {
+      downloadBlob(new Blob([files[0].content], { type: 'text/markdown;charset=utf-8' }), `${sanitizeFileName(files[0].name)}.md`)
+    } else {
+      downloadBlob(await draftsToZip(files), `halo-lite-writer-${new Date().toISOString().slice(0, 10)}.zip`)
+    }
+    showSuccessToast(`已导出 ${files.length} 篇`)
+    exportMode.value = false
+  } catch (error) {
+    showFailToast(error instanceof Error ? error.message : '导出失败')
+  } finally {
+    exporting.value = false
+  }
+}
+
+async function openDraft(id: string): Promise<void> {  try {
     await store.openDraft(id)
     await router.push({ name: 'editor', query: { id } })
   } catch (error) {

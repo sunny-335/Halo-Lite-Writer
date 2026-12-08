@@ -246,15 +246,26 @@ const cards = computed<AttachmentCard[]>(() => attachments.value.filter(matchesK
 let queryId = 0
 
 async function fetchPage(pageNumber: number) {
-  // 首屏只取 24 个：附件库卡顿主要来自大量原图解码，减少一次性渲染量能明显顺滑。
-  return fetchAttachments(settings.config, { page: pageNumber, size: 24, keyword: keyword.value })
+  // 只取 24 个：附件库卡顿主要来自大量原图解码，减少一次性渲染量能明显顺滑。
+  // 视频/音频附件通常排在图片之后，必须交给服务端按类型过滤（accepts），
+  // 否则首屏永远只有图片，会误显示「还没有音频」并且要翻很多页。
+  const accepts = props.mediaKind === 'image' ? 'image/*' : props.mediaKind === 'video' ? 'video/*' : props.mediaKind === 'audio' ? 'audio/*' : undefined
+  const options = { page: pageNumber, size: 24, keyword: keyword.value, accepts }
+  try {
+    return await fetchAttachments(settings.config, options)
+  } catch (error) {
+    if (!accepts) throw error
+    // 个别 Halo 版本不支持 accepts 参数，退回全量列表由前端筛选。
+    return fetchAttachments(settings.config, { page: pageNumber, size: 24, keyword: keyword.value })
+  }
 }
 
 /** 视频/音频通常只占附件库的一小部分，命中太少时自动向后翻页，避免误显示「没有文件」。 */
 async function fillMediaPages(current: number): Promise<void> {
   if (!props.mediaKind) return
   let guard = 0
-  while (current === queryId && hasNext.value && guard < 8) {
+  // 服务端已按 accepts 过滤时首屏就有目标类型，这里只在结果为空时兜底翻页。
+  while (current === queryId && hasNext.value && guard < 4) {
     if (attachments.value.some(matchesKind)) return
     const next = await fetchPage(page + 1)
     if (current !== queryId) return

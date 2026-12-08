@@ -41,10 +41,6 @@ function sharedAttributes() {
       default: 'center',
       parseHTML: (element: HTMLElement) => parseMediaAlign(element),
     },
-    size: {
-      default: 'large',
-      parseHTML: (element: HTMLElement) => parseMediaSize(element),
-    },
   }
 }
 
@@ -61,13 +57,14 @@ export const AudioBlock = Node.create<Record<string, never>, MediaBlockStorage>(
   addAttributes: sharedAttributes,
   parseHTML: () => [{ tag: 'figure[data-type="audio-block"]' }, { tag: 'audio[src]' }],
   renderHTML({ node }) {
-    const { src, caption, autoplay, loop, align, size } = node.attrs
+    const { src, caption, autoplay, loop, align } = node.attrs
     if (!src) return ['figure', { 'data-type': 'audio-block' }]
     const audioAttrs: Record<string, string> = {
       src,
       controls: 'true',
       preload: 'metadata',
-      style: mediaInnerStyle(size, align),
+      // Halo 的音频只有一种尺寸（整行），不再提供尺寸配置。
+      style: mediaInnerStyle('large', align),
     }
     if (autoplay) audioAttrs.autoplay = 'true'
     if (loop) audioAttrs.loop = 'true'
@@ -77,7 +74,6 @@ export const AudioBlock = Node.create<Record<string, never>, MediaBlockStorage>(
     return ['figure', {
       'data-type': 'audio-block',
       'data-align': align || 'center',
-      'data-size': size || 'large',
       style: mediaFigureStyle(),
     }, ...children]
   },
@@ -94,6 +90,10 @@ export const VideoBlock = Node.create<Record<string, never>, MediaBlockStorage>(
   addAttributes() {
     return {
       ...sharedAttributes(),
+      size: {
+        default: 'large',
+        parseHTML: (element: HTMLElement) => parseMediaSize(element),
+      },
       controls: {
         default: true,
         parseHTML: (element: HTMLElement) => {
@@ -153,20 +153,34 @@ export const EmbedBlock = Node.create({
           || Number(element.querySelector('iframe')?.getAttribute('height'))
           || 480,
       },
+      size: {
+        default: 'large',
+        parseHTML: (element: HTMLElement) => parseMediaSize(element),
+      },
+      align: {
+        default: 'center',
+        parseHTML: (element: HTMLElement) => parseMediaAlign(element),
+      },
     }
   },
   parseHTML: () => [{ tag: 'figure[data-type="embed-block"]' }],
   renderHTML({ node }) {
-    const { src, height } = node.attrs
+    const { src, height, size, align } = node.attrs
     if (!src) return ['figure', { 'data-type': 'embed-block' }]
     return [
       'figure',
-      { 'data-type': 'embed-block' },
+      {
+        'data-type': 'embed-block',
+        'data-size': size || 'large',
+        'data-align': align || 'center',
+        style: mediaFigureStyle(),
+      },
       ['iframe', {
         src,
         height: String(height || 480),
         loading: 'lazy',
-        style: 'width:100%;border:0;border-radius:12px',
+        // 尺寸与对齐写在 iframe 自身，Halo 丢弃外层 figure 时也能保持。
+        style: `${mediaInnerStyle(size, align, 'height:' + String(height || 480) + 'px;')}border:0;border-radius:12px;`,
         allowfullscreen: 'true',
         referrerpolicy: 'no-referrer',
       }],
@@ -254,18 +268,19 @@ export const GalleryBlock = Node.create<Record<string, never>, GalleryBlockStora
         { style: `display: grid; gap: ${gap}px;` },
         ...groups.map((group) => [
           'div',
-          { 'data-type': 'gallery-group', style: `display: flex; flex-direction: row; justify-content: center; gap: ${gap}px;` },
+          { 'data-type': 'gallery-group', style: `display: flex; flex-direction: row; gap: ${gap}px;` },
+          // 单元格统一正方形 + cover 裁切：与 Halo 图片集一致，不会出现留白。
           ...group.map((image) => [
             'div',
             {
-              style: `flex: ${layout === 'square' ? '1' : String(image.aspectRatio || 1)} 1 0%;${layout === 'square' ? 'aspect-ratio: 1/1;' : ''}`,
-              'data-aspect-ratio': String(image.aspectRatio || 1),
+              style: 'flex: 1 1 0; min-width: 0; aspect-ratio: 1 / 1; overflow: hidden; border-radius: 8px;',
+              'data-aspect-ratio': '1',
             },
             ['img', {
               src: image.src,
               alt: image.alt ?? '',
               'data-type': 'gallery-image',
-              style: 'width: 100%; height: 100%; margin: 0; object-fit: cover;',
+              style: 'display: block; width: 100%; height: 100%; margin: 0; object-fit: cover;',
             }],
           ]),
         ]),

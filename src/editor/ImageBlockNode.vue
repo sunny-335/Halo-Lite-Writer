@@ -35,7 +35,7 @@
           <button type="button" class="image-action" @click.stop="openLibrary">附件库</button>
           <button type="button" class="image-action text-red-500" @click.stop="deleteNode">删除</button>
         </div>
-        <div class="flex items-center gap-2 text-[11px] text-zinc-500">
+        <div class="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
           <span>尺寸</span>
           <div class="flex overflow-hidden rounded-lg border border-zinc-200">
             <button
@@ -45,6 +45,17 @@
               class="h-7 px-3 text-[11px] transition"
               :class="(node.attrs.size || 'large') === option.value ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-500 hover:bg-zinc-50'"
               @click.stop="setSize(option.value)"
+            >{{ option.label }}</button>
+          </div>
+          <span class="ml-1">对齐</span>
+          <div class="flex overflow-hidden rounded-lg border border-zinc-200">
+            <button
+              v-for="option in alignOptions"
+              :key="option.value"
+              type="button"
+              class="h-7 px-3 text-[11px] transition"
+              :class="(node.attrs.align || 'center') === option.value ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-500 hover:bg-zinc-50'"
+              @click.stop="setAlign(option.value)"
             >{{ option.label }}</button>
           </div>
         </div>
@@ -83,15 +94,24 @@ const props = defineProps(nodeViewProps)
 const settings = useSettingsStore()
 const uploading = ref(false)
 const progress = ref(0)
-const frameStyle = computed(() => mediaFrameStyle(props.node.attrs.size, 'center'))
+const frameStyle = computed(() => mediaFrameStyle(props.node.attrs.size, props.node.attrs.align))
 const sizeOptions = [
   { value: 'large', label: '大' },
   { value: 'medium', label: '中' },
   { value: 'small', label: '小' },
 ]
+const alignOptions = [
+  { value: 'left', label: '左' },
+  { value: 'center', label: '中' },
+  { value: 'right', label: '右' },
+]
 
 function setSize(size: string): void {
   props.updateAttributes({ size })
+}
+
+function setAlign(align: string): void {
+  props.updateAttributes({ align })
 }
 
 function updateAttr(key: 'alt' | 'href' | 'caption', event: Event): void {

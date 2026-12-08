@@ -311,6 +311,36 @@ function handleSlashKey(event: KeyboardEvent): boolean {
   return false
 }
 
+/**
+ * Tab / Shift+Tab：列表里缩进或反缩进，表格里跳到下一格/上一格，
+ * 普通段落插入两个缩进空格。必须 preventDefault，否则浏览器会把焦点移到页面上方。
+ */
+function handleTabKey(event: KeyboardEvent): boolean {
+  if (event.key !== 'Tab' || event.isComposing) return false
+  if (event.ctrlKey || event.metaKey || event.altKey) return false
+  const instance = editor.value
+  if (!instance) return false
+  event.preventDefault()
+  const chain = instance.chain().focus()
+  if (instance.isActive('table')) {
+    if (event.shiftKey) chain.goToPreviousCell().run()
+    else chain.goToNextCell().run()
+    return true
+  }
+  if (instance.isActive('taskItem')) {
+    if (event.shiftKey) chain.liftListItem('taskItem').run()
+    else chain.sinkListItem('taskItem').run()
+    return true
+  }
+  if (instance.isActive('listItem')) {
+    if (event.shiftKey) chain.liftListItem('listItem').run()
+    else chain.sinkListItem('listItem').run()
+    return true
+  }
+  if (!event.shiftKey) chain.insertContent('\u00A0\u00A0').run()
+  return true
+}
+
 const saveLabel = computed(() => ({
   idle: '编辑中', saving: '正在保存到本机…', saved: '已保存到本机', error: '本地保存失败',
 }[store.saveState]))
@@ -396,7 +426,18 @@ const editor = useEditor({
         return true
       }
       if (handleSlashKey(event)) return true
+      if (handleTabKey(event)) return true
       return handleShortcut(event)
+    },
+    // Ctrl / ⌘ + 点击链接在新标签页打开（普通点击仍然只编辑，不会误跳转）。
+    handleClick: (_view, _pos, event) => {
+      if (!(event.ctrlKey || event.metaKey)) return false
+      const anchor = (event.target as HTMLElement | null)?.closest('a')
+      const href = anchor?.getAttribute('href')
+      if (!href || href.startsWith('#')) return false
+      event.preventDefault()
+      window.open(href, '_blank', 'noopener,noreferrer')
+      return true
     },
   },
   onCreate: ({ editor: instance }) => {
@@ -872,14 +913,26 @@ async function publish(): Promise<void> {
   if (!draft.value) return
   // 标题留空也能发布，保存时统一补为《无标题文章》。
   if (!draft.value.title.trim()) draft.value.title = '无标题文章'
+  // 发布时间在未来 = 定时发布：交给 Halo 自带的定时任务在到点后上线。
+  const scheduledAt = draft.value.publishTime ? new Date(draft.value.publishTime) : null
+  const scheduled = Boolean(scheduledAt && scheduledAt.getTime() > Date.now() + 60_000)
   try {
-    await showConfirmDialog({ title: '发布这篇文章？', message: '文章将按当前文章设置同步并发布到 Halo。', confirmButtonText: '确认发布', cancelButtonText: '继续编辑', confirmButtonColor: dialogConfirmColor() })
+    await showConfirmDialog({
+      title: scheduled ? '定时发布这篇文章？' : '发布这篇文章？',
+      message: scheduled && scheduledAt
+        ? `文章将在 ${scheduledAt.toLocaleString('zh-CN')} 自动发布，到点前站点上不会显示。`
+        : '文章将按当前文章设置同步并发布到 Halo。',
+      confirmButtonText: scheduled ? '确认定时发布' : '确认发布',
+      cancelButtonText: '继续编辑',
+      confirmButtonColor: dialogConfirmColor(),
+    })
   } catch {
     return
   }
   window.clearTimeout(saveTimer)
   await store.persistCurrent(false, true, true)
-  await store.syncDraft(draft.value.id, true)
+  const ok = await store.syncDraft(draft.value.id, true)
+  if (ok && scheduled && scheduledAt) showSuccessToast(`已提交定时发布：${scheduledAt.toLocaleString('zh-CN')}`)
 }
 
 async function loadTaxonomies(): Promise<void> {

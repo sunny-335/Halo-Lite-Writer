@@ -122,8 +122,26 @@ export const useDraftStore = defineStore('drafts', () => {
     return draft
   }
 
-  async function ensureDraft(id?: string): Promise<Draft> {
-    await initialize()
+  /** 从 Markdown 导入一篇草稿：直接落库，且不打断当前正在编辑的内容。 */
+  async function importDraft(input: { title: string; html: string }): Promise<Draft> {
+    const previous = currentDraft.value ? clone(currentDraft.value) : null
+    const draft = await createDraft()
+    draft.title = input.title.trim() || '无标题文章'
+    draft.html = input.html
+    draft.updatedAt = Date.now()
+    await saveDraftRecord(draft)
+    currentDraft.value = previous
+    await refreshList()
+    return draft
+  }
+
+  /** 窗口重新获得焦点时调用：15 秒内合并一次，让其它设备上的改动自动出现。 */
+  async function syncFromRemote(): Promise<{ added: number; updated: number }> {
+    if (Date.now() - lastPullAt < 15_000) return { added: 0, updated: 0 }
+    return pullRemoteDrafts(true)
+  }
+
+  async function ensureDraft(id?: string): Promise<Draft> {    await initialize()
     if (id && currentDraft.value?.id !== id) {
       const existing = await db.drafts.get(id)
       return existing ? openDraft(id) : createDraft()
@@ -513,7 +531,9 @@ export const useDraftStore = defineStore('drafts', () => {
     syncDraft,
     retryFailed,
     importRemotePost,
+    importDraft,
     pullRemoteDrafts,
+    syncFromRemote,
     syncAll,
     syncAccount: syncAccountFromServer,
   }

@@ -40,6 +40,7 @@
 
         <label class="field-label mt-5" for="post-publish-time">发布时间（可选）</label>
         <input id="post-publish-time" v-model="form.publishTime" type="datetime-local" class="text-input bg-white" />
+        <p class="mt-1.5 text-[11px] text-zinc-400">填写未来时间后点击「发布」，即为定时发布，到点由 Halo 自动上线。</p>
 
         <div class="mt-6 grid gap-3 sm:grid-cols-2">
           <label class="toggle-row"><span><strong>置顶文章</strong><small>在支持的主题中优先展示</small></span><van-switch v-model="form.pinned" size="20px" /></label>

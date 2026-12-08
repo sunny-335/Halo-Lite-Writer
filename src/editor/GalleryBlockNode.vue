@@ -16,7 +16,7 @@
           <img
             :src="image.src"
             :alt="image.alt || ''"
-            :class="layout === 'square' ? 'aspect-square w-full object-cover' : 'w-full object-cover'"
+            class="aspect-square w-full object-cover"
             draggable="false"
           />
           <span class="gallery-index pointer-events-none absolute left-1.5 top-1.5 rounded bg-zinc-900/60 px-1.5 py-0.5 text-[10px] text-white opacity-0 transition group-hover:opacity-100">{{ index + 1 }}</span>
@@ -49,12 +49,6 @@
             <option v-for="count in 10" :key="count" :value="count">{{ count }}</option>
           </select> 张
         </label>
-        <label class="flex items-center gap-1.5">布局
-          <select :value="layout" class="gallery-select" aria-label="图片集布局" @change="updateAttributes({ layout: ($event.target as HTMLSelectElement).value })">
-            <option value="auto">自适应</option>
-            <option value="square">等比矩形</option>
-          </select>
-        </label>
         <label class="flex items-center gap-1.5">间距
           <input :value="gap" type="number" min="0" max="64" class="gallery-select w-16 px-1.5" aria-label="图片间距" @change="setNumber('gap', $event, 0, 64)" /> px
         </label>
@@ -86,7 +80,6 @@ let sortable: Sortable | null = null
 
 const images = computed(() => (props.node.attrs.images ?? []) as GalleryImage[])
 const groupSize = computed(() => Math.min(10, Math.max(1, Number(props.node.attrs.groupSize) || 3)))
-const layout = computed(() => String(props.node.attrs.layout || 'auto'))
 const gap = computed(() => {
   const value = Number(props.node.attrs.gap ?? 8)
   return Number.isNaN(value) || value < 0 ? 8 : value
