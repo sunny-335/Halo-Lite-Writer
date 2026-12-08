@@ -23,6 +23,13 @@ describe('media serialization styles', () => {
     expect(mediaFigureStyle()).not.toContain('width:')
   })
 
+  it('writes text-align on the figure as a second alignment fallback (Halo 可能丢弃 img 的内联 margin)', () => {
+    expect(mediaFigureStyle('center')).toContain('text-align:center')
+    expect(mediaFigureStyle('left')).toContain('text-align:left')
+    expect(mediaFigureStyle('right')).toContain('text-align:right')
+    expect(mediaFigureStyle()).toContain('text-align:center')
+  })
+
   it('parses size from data-size first, then from inline width', () => {
     expect(parseMediaSize(stub({ 'data-size': 'small' }))).toBe('small')
     expect(parseMediaSize(stub({}, 'display:block;width:75%;margin:0 auto'))).toBe('medium')

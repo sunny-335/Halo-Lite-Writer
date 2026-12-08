@@ -128,7 +128,11 @@ const props = withDefaults(defineProps<{
   selectedUrls?: string[]
 }>(), { selectable: false, mediaKind: undefined, selectedUrls: () => [] })
 
-const emit = defineEmits<{ select: [attachment: HaloAttachment, url: string] }>()
+const emit = defineEmits<{
+  select: [attachment: HaloAttachment, url: string]
+  /** 上传完成后按上传顺序返回新附件（含地址），父组件可据此自动选中（如瞬间选图）。 */
+  uploaded: [items: { attachment: HaloAttachment; url: string }[]]
+}>()
 const settings = useSettingsStore()
 const attachments = ref<HaloAttachment[]>([])
 const keyword = ref('')
@@ -247,9 +251,10 @@ let queryId = 0
 
 async function fetchPage(pageNumber: number) {
   // 只取 24 个：附件库卡顿主要来自大量原图解码，减少一次性渲染量能明显顺滑。
-  // 视频/音频附件通常排在图片之后，必须交给服务端按类型过滤（accepts），
-  // 否则首屏永远只有图片，会误显示「还没有音频」并且要翻很多页。
-  const accepts = props.mediaKind === 'image' ? 'image/*' : props.mediaKind === 'video' ? 'video/*' : props.mediaKind === 'audio' ? 'audio/*' : undefined
+  // 视频/音频交给服务端按 accepts 过滤（首屏即命中），服务端不支持时退回全量 + 前端筛选。
+  // 图片不发 accepts：部分对象存储不回传 HEIF/HEIC 的 image/* mediaType，服务端过滤会把它们漏掉，
+  // 统一拉回后由 isImage() 按扩展名兜底，确保 .heic/.heif 能正常显示。
+  const accepts = props.mediaKind === 'video' ? 'video/*' : props.mediaKind === 'audio' ? 'audio/*' : undefined
   const options = { page: pageNumber, size: 24, keyword: keyword.value, accepts }
   try {
     return await fetchAttachments(settings.config, options)
@@ -265,7 +270,7 @@ async function fillMediaPages(current: number): Promise<void> {
   if (!props.mediaKind) return
   let guard = 0
   // 服务端已按 accepts 过滤时首屏就有目标类型，这里只在结果为空时兜底翻页。
-  while (current === queryId && hasNext.value && guard < 4) {
+  while (current === queryId && hasNext.value && guard < 8) {
     if (attachments.value.some(matchesKind)) return
     const next = await fetchPage(page + 1)
     if (current !== queryId) return
@@ -331,13 +336,25 @@ async function uploadFiles(event: Event): Promise<void> {
   input.value = ''
   if (!files.length) return
   uploading.value = true
+  // 按上传顺序记录返回地址，上传完成后匹配到附件对象，通知父组件自动选中。
+  const uploadedUrls: { url: string; name: string }[] = []
   try {
     for (const file of files) {
       uploadProgress.value = 0
-      await uploadAttachment(file, settings.config, (value) => { uploadProgress.value = value })
+      const url = await uploadAttachment(file, settings.config, (value) => { uploadProgress.value = value })
+      uploadedUrls.push({ url, name: file.name })
     }
     showSuccessToast(`已上传 ${files.length} 个附件`)
     await reload()
+    if (uploadedUrls.length) {
+      const fresh = uploadedUrls
+        .map((item) => {
+          const att = attachments.value.find((a) => urlKey(urlOf(a)) === urlKey(item.url))
+          return att ? { attachment: att, url: urlOf(att) } : null
+        })
+        .filter((item): item is { attachment: HaloAttachment; url: string } => item !== null)
+      if (fresh.length) emit('uploaded', fresh)
+    }
   } catch (error) {
     showFailToast(error instanceof Error ? error.message : '附件上传失败')
   } finally {
@@ -418,6 +435,15 @@ async function remove(attachment: HaloAttachment): Promise<void> {
     if (error instanceof Error) showFailToast(error.message)
   }
 }
+
+// 切换图片 / 视频 / 音频后立即重新加载：组件在弹窗里是持久挂载的，
+// mediaKind 变化若不触发 reload，列表会停留在上一种类型，必须手动刷新。
+watch(() => props.mediaKind, () => {
+  attachments.value = []
+  hasNext.value = false
+  page = 1
+  void reload()
+})
 
 onMounted(reload)
 </script>

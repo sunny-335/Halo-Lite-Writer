@@ -1,5 +1,3 @@
-import Uppy from '@uppy/core'
-import XHRUpload from '@uppy/xhr-upload'
 import type { HaloSettings } from '../types'
 import { API_BASE, authHeaders, fetchStoragePolicies } from './halo'
 import { normalizeSiteUrl } from './utils'
@@ -27,6 +25,18 @@ function attachmentUrl(body: unknown): string | undefined {
     ?? stringValue(data, ['permalink', 'uri', 'url'])
 }
 
+function errorMessage(body: unknown, fallback: string): string {
+  const root = asRecord(body)
+  const message = stringValue(root, ['message'])
+  if (message) return message
+  const details = root.details
+  if (Array.isArray(details) && details.length) {
+    const first = asRecord(details[0])
+    return stringValue(first, ['message', 'reason']) ?? fallback
+  }
+  return fallback
+}
+
 async function resolvePolicyName(settings: HaloSettings): Promise<string> {
   const policies = await fetchStoragePolicies(settings)
   if (settings.storagePolicy) {
@@ -45,41 +55,37 @@ async function runUpload(
   settings: HaloSettings,
   onProgress: UploadProgress,
 ): Promise<string> {
-  const uppy = new Uppy({
-    id: `halo-writer-${Date.now()}`,
-    autoProceed: false,
-    restrictions: { maxNumberOfFiles: 1 },
-  })
-  let uploadError: Error | null = null
+  return new Promise((resolve, reject) => {
+    const form = new FormData()
+    form.append('policyName', policyName)
+    // 第三个参数显式指定文件名，确保 multipart 的 Content-Disposition 携带原始文件名：
+    // 移动端部分浏览器（尤其从相册/相机选取）会丢失 file.name，这里兜底为 'upload'。
+    form.append('file', file, file.name || 'upload')
 
-  try {
-    uppy.use(XHRUpload, {
-      endpoint: `${API_BASE}/apis/api.console.halo.run/v1alpha1/attachments/upload`,
-      method: 'POST',
-      formData: true,
-      fieldName: 'file',
-      headers: authHeaders(settings),
-      timeout: 60_000,
-      getResponseData: (xhr) => JSON.parse(xhr.responseText) as Record<string, unknown>,
-    })
-    uppy.on('upload-progress', (_file, progress) => {
-      if (progress.bytesTotal) onProgress(Math.round(progress.bytesUploaded / progress.bytesTotal * 100))
-    })
-    uppy.on('upload-error', (_file, error) => { uploadError = error })
-    uppy.setMeta({ policyName })
-    uppy.addFile({ name: file.name, type: file.type, data: file, source: 'Halo Lite Writer' })
-    const result = await uppy.upload()
-    if (uploadError) throw uploadError
-    const failed = result?.failed ?? []
-    const successful = result?.successful ?? []
-    if (failed.length > 0) throw new Error(failed[0]?.error || '上传失败')
-    const url = attachmentUrl(successful[0]?.response?.body)
-    if (!url) throw new Error('上传成功，但 Halo 未返回附件地址')
-    onProgress(100)
-    return url
-  } finally {
-    uppy.destroy()
-  }
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${API_BASE}/apis/api.console.halo.run/v1alpha1/attachments/upload`)
+    xhr.responseType = 'json'
+    xhr.timeout = 60_000
+    for (const [key, value] of Object.entries(authHeaders(settings))) {
+      xhr.setRequestHeader(key, value)
+    }
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100))
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const url = attachmentUrl(xhr.response)
+        if (!url) return reject(new Error('上传成功，但 Halo 未返回附件地址'))
+        onProgress(100)
+        resolve(url)
+        return
+      }
+      reject(new Error(errorMessage(xhr.response, `上传失败（${xhr.status}）`)))
+    }
+    xhr.onerror = () => reject(new Error('网络错误，上传失败'))
+    xhr.ontimeout = () => reject(new Error('上传超时，请重试'))
+    xhr.send(form)
+  })
 }
 
 export async function uploadAttachment(

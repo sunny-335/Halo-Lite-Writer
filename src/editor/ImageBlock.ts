@@ -71,7 +71,7 @@ export const ImageBlock = Node.create<Record<string, never>, ImageBlockStorage>(
       'data-type': 'image-block',
       'data-size': size || 'large',
       'data-align': align || 'center',
-      style: mediaFigureStyle(),
+      style: mediaFigureStyle(align),
     }, ...children]
   },
 

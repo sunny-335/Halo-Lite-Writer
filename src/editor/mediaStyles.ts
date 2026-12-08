@@ -23,11 +23,14 @@ export function mediaFrameStyle(size?: string, align?: string): string {
 }
 
 /**
- * 输出 HTML 时 figure 只负责上下间距，不写宽度。
- * 若 figure 与内部 img/video 同时写百分比宽度，会被嵌套相乘（75% × 75% = 56%）。
+ * 输出 HTML 时 figure 负责上下间距 + 文本对齐，不写宽度。
+ * 1. figure 与内部 img/video 同时写百分比宽度会被嵌套相乘（75% × 75% = 56%），所以宽度只写在媒体元素上；
+ * 2. 对齐同时写两处：figure 的 text-align（Halo 保留 figure、但丢弃 img 内联 margin 时仍能居中）
+ *    与媒体元素自身的 margin:auto（Halo 丢弃 figure 时仍能居中），两层兜底确保对齐生效。
  */
-export function mediaFigureStyle(): string {
-  return 'margin:1.5em 0;'
+export function mediaFigureStyle(align?: string): string {
+  const alignValue = align === 'left' ? 'left' : align === 'right' ? 'right' : 'center'
+  return `margin:1.5em 0;text-align:${alignValue};`
 }
 
 /**

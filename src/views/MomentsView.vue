@@ -122,6 +122,7 @@
           media-kind="image"
           :selected-urls="selectedUrls"
           @select="onSelectImage"
+          @uploaded="onUploadedImages"
         />
       </div>
     </van-popup>
@@ -346,6 +347,11 @@ function onSelectImage(_attachment: HaloAttachment, url: string): void {
     return
   }
   media.value.push({ type: 'PHOTO', url })
+}
+
+// 附件库上传完成后，按上传顺序自动选中刚上传的图片，省去手动点选。
+function onUploadedImages(items: { attachment: HaloAttachment; url: string }[]): void {
+  for (const item of items) onSelectImage(item.attachment, item.url)
 }
 
 function syncPickerFromRelease(): void {

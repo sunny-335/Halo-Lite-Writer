@@ -74,7 +74,7 @@ export const AudioBlock = Node.create<Record<string, never>, MediaBlockStorage>(
     return ['figure', {
       'data-type': 'audio-block',
       'data-align': align || 'center',
-      style: mediaFigureStyle(),
+      style: mediaFigureStyle(align),
     }, ...children]
   },
   addNodeView: () => VueNodeViewRenderer(MediaBlockNode),
@@ -126,7 +126,7 @@ export const VideoBlock = Node.create<Record<string, never>, MediaBlockStorage>(
       'data-type': 'video-block',
       'data-align': align || 'center',
       'data-size': size || 'large',
-      style: mediaFigureStyle(),
+      style: mediaFigureStyle(align),
     }, ...children]
   },
   addNodeView: () => VueNodeViewRenderer(MediaBlockNode),
@@ -173,7 +173,7 @@ export const EmbedBlock = Node.create({
         'data-type': 'embed-block',
         'data-size': size || 'large',
         'data-align': align || 'center',
-        style: mediaFigureStyle(),
+        style: mediaFigureStyle(align),
       },
       ['iframe', {
         src,
@@ -268,19 +268,19 @@ export const GalleryBlock = Node.create<Record<string, never>, GalleryBlockStora
         { style: `display: grid; gap: ${gap}px;` },
         ...groups.map((group) => [
           'div',
-          { 'data-type': 'gallery-group', style: `display: flex; flex-direction: row; gap: ${gap}px;` },
-          // 单元格统一正方形 + cover 裁切：与 Halo 图片集一致，不会出现留白。
+          { 'data-type': 'gallery-group', style: `display: flex; flex-direction: row; justify-content: center; gap: ${gap}px;` },
+          // 图片集不是九宫格：默认「自适应」按图片原始比例排布，仅在选择「等比矩形」时才强制正方形。
           ...group.map((image) => [
             'div',
             {
-              style: 'flex: 1 1 0; min-width: 0; aspect-ratio: 1 / 1; overflow: hidden; border-radius: 8px;',
-              'data-aspect-ratio': '1',
+              style: `flex: ${layout === 'square' ? '1' : String(image.aspectRatio || 1)} 1 0%;${layout === 'square' ? 'aspect-ratio: 1/1;' : ''}`,
+              'data-aspect-ratio': String(image.aspectRatio || 1),
             },
             ['img', {
               src: image.src,
               alt: image.alt ?? '',
               'data-type': 'gallery-image',
-              style: 'display: block; width: 100%; height: 100%; margin: 0; object-fit: cover;',
+              style: 'width: 100%; height: 100%; margin: 0; object-fit: cover;',
             }],
           ]),
         ]),
