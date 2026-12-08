@@ -36,6 +36,12 @@ const router = createRouter({
       meta: { title: '分类与标签' },
     },
     {
+      path: '/moments',
+      name: 'moments',
+      component: () => import('../views/MomentsView.vue'),
+      meta: { title: '瞬间' },
+    },
+    {
       path: '/settings',
       name: 'settings',
       component: () => import('../views/SettingsView.vue'),

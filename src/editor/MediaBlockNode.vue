@@ -22,7 +22,8 @@
     <div v-else class="overflow-hidden rounded-xl border border-zinc-200 bg-white" :style="frameStyle">
       <div v-if="node.attrs.src" class="relative bg-zinc-50 p-2">
         <audio v-if="isAudio" :src="node.attrs.src" :loop="Boolean(node.attrs.loop)" controls preload="metadata" class="w-full" />
-        <video v-else :src="node.attrs.src" :controls="node.attrs.controls !== false" :loop="Boolean(node.attrs.loop)" preload="metadata" class="max-h-[70vh] w-full rounded-lg bg-black" />
+        <video v-else :src="node.attrs.src" :controls="node.attrs.controls !== false" :loop="Boolean(node.attrs.loop)" :muted="Boolean(node.attrs.autoplay)" playsinline preload="metadata" class="max-h-[70vh] w-full rounded-lg bg-black" />
+        <figcaption v-if="node.attrs.caption" class="mt-2 text-center text-xs text-zinc-400">{{ node.attrs.caption }}</figcaption>
         <div v-if="uploading" class="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-white/85 text-xs text-zinc-600 backdrop-blur-sm">
           <van-loading size="18" /> 正在上传 {{ progress }}%
           <div class="h-1 w-32 overflow-hidden rounded-full bg-zinc-200"><div class="h-full bg-zinc-800 transition-[width]" :style="{ width: `${progress}%` }" /></div>
@@ -46,11 +47,11 @@
       </div>
       <div v-if="node.attrs.src" class="flex flex-wrap items-center gap-2 border-t border-zinc-200 p-2" contenteditable="false">
         <input
-          :value="node.attrs.title"
+          :value="node.attrs.caption"
           class="h-9 min-w-0 flex-1 rounded-lg border border-zinc-200 px-3 text-xs outline-none focus:border-zinc-500"
-          :placeholder="isAudio ? '音频标题/说明' : '视频标题/说明'"
-          aria-label="媒体说明"
-          @change="updateTitle"
+          :placeholder="isAudio ? '音频描述（可选，留空则不显示）' : '视频描述（可选，留空则不显示）'"
+          aria-label="媒体描述"
+          @change="updateCaption"
         />
         <button type="button" class="media-action" :disabled="uploading" @click="upload">替换</button>
         <button type="button" class="media-action" @click="openLibrary">附件库</button>
@@ -119,8 +120,8 @@ function setAttr(key: string, event: Event): void {
   props.updateAttributes({ [key]: (event.target as HTMLSelectElement).value })
 }
 
-function updateTitle(event: Event): void {
-  props.updateAttributes({ title: (event.target as HTMLInputElement).value })
+function updateCaption(event: Event): void {
+  props.updateAttributes({ caption: (event.target as HTMLInputElement).value })
 }
 
 function openLibrary(): void {

@@ -2,7 +2,7 @@ import { Node } from '@tiptap/core'
 import { VueNodeViewRenderer } from '@tiptap/vue-3'
 import MediaBlockNode from './MediaBlockNode.vue'
 import GalleryBlockNode from './GalleryBlockNode.vue'
-import { mediaFrameStyle } from './mediaStyles'
+import { mediaFigureStyle, mediaInnerStyle, parseMediaAlign, parseMediaSize } from './mediaStyles'
 
 export interface MediaBlockStorage {
   openLibrary: (position: number) => void
@@ -23,6 +23,11 @@ function sharedAttributes() {
         ?? element.querySelector('figcaption')?.textContent
         ?? '',
     },
+    // 描述（图下方的 figcaption）。与内部标题分离：默认留空，不主动显示文件名。
+    caption: {
+      default: '',
+      parseHTML: (element: HTMLElement) => element.querySelector('figcaption')?.textContent ?? '',
+    },
     height: { default: 480 },
     autoplay: {
       default: false,
@@ -34,11 +39,11 @@ function sharedAttributes() {
     },
     align: {
       default: 'center',
-      parseHTML: (element: HTMLElement) => element.getAttribute('data-align') ?? 'center',
+      parseHTML: (element: HTMLElement) => parseMediaAlign(element),
     },
     size: {
       default: 'large',
-      parseHTML: (element: HTMLElement) => element.getAttribute('data-size') ?? 'large',
+      parseHTML: (element: HTMLElement) => parseMediaSize(element),
     },
   }
 }
@@ -56,18 +61,24 @@ export const AudioBlock = Node.create<Record<string, never>, MediaBlockStorage>(
   addAttributes: sharedAttributes,
   parseHTML: () => [{ tag: 'figure[data-type="audio-block"]' }, { tag: 'audio[src]' }],
   renderHTML({ node }) {
-    const { src, title, autoplay, loop, align, size } = node.attrs
+    const { src, caption, autoplay, loop, align, size } = node.attrs
     if (!src) return ['figure', { 'data-type': 'audio-block' }]
-    const audioAttrs: Record<string, string> = { src, controls: 'true', preload: 'metadata' }
+    const audioAttrs: Record<string, string> = {
+      src,
+      controls: 'true',
+      preload: 'metadata',
+      style: mediaInnerStyle(size, align),
+    }
     if (autoplay) audioAttrs.autoplay = 'true'
     if (loop) audioAttrs.loop = 'true'
     const children: unknown[] = [['audio', audioAttrs]]
-    if (title) children.push(['figcaption', {}, title])
+    // 只有用户显式填写描述时才输出 figcaption，默认不显示文件名。
+    if (caption) children.push(['figcaption', { style: 'text-align:center;font-size:0.85em;color:#8a8a8a;margin-top:0.5em;' }, caption])
     return ['figure', {
       'data-type': 'audio-block',
       'data-align': align || 'center',
       'data-size': size || 'large',
-      style: mediaFrameStyle(size, align),
+      style: mediaFigureStyle(),
     }, ...children]
   },
   addNodeView: () => VueNodeViewRenderer(MediaBlockNode),
@@ -94,19 +105,28 @@ export const VideoBlock = Node.create<Record<string, never>, MediaBlockStorage>(
   },
   parseHTML: () => [{ tag: 'figure[data-type="video-block"]' }, { tag: 'video[src]' }],
   renderHTML({ node }) {
-    const { src, title, autoplay, loop, align, size, controls } = node.attrs
+    const { src, caption, autoplay, loop, align, size, controls } = node.attrs
     if (!src) return ['figure', { 'data-type': 'video-block' }]
-    const videoAttrs: Record<string, string> = { src, preload: 'metadata', style: 'width:100%;border-radius:12px' }
+    const videoAttrs: Record<string, string> = {
+      src,
+      preload: 'metadata',
+      playsinline: 'true',
+      style: mediaInnerStyle(size, align, 'border-radius:12px;'),
+    }
     if (controls !== false) videoAttrs.controls = 'true'
-    if (autoplay) videoAttrs.autoplay = 'true'
+    if (autoplay) {
+      videoAttrs.autoplay = 'true'
+      // 浏览器只允许静音自动播放，否则该配置在前台不会生效。
+      videoAttrs.muted = 'true'
+    }
     if (loop) videoAttrs.loop = 'true'
     const children: unknown[] = [['video', videoAttrs]]
-    if (title) children.push(['figcaption', {}, title])
+    if (caption) children.push(['figcaption', { style: 'text-align:center;font-size:0.85em;color:#8a8a8a;margin-top:0.5em;' }, caption])
     return ['figure', {
       'data-type': 'video-block',
       'data-align': align || 'center',
       'data-size': size || 'large',
-      style: mediaFrameStyle(size, align),
+      style: mediaFigureStyle(),
     }, ...children]
   },
   addNodeView: () => VueNodeViewRenderer(MediaBlockNode),

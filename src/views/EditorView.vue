@@ -846,10 +846,8 @@ async function saveToHalo(): Promise<void> {
 
 async function publish(): Promise<void> {
   if (!draft.value) return
-  if (!draft.value.title.trim()) {
-    showFailToast('请先填写文章标题')
-    return
-  }
+  // 标题留空也能发布，保存时统一补为《无标题文章》。
+  if (!draft.value.title.trim()) draft.value.title = '无标题文章'
   try {
     await showConfirmDialog({ title: '发布这篇文章？', message: '文章将按当前文章设置同步并发布到 Halo。', confirmButtonText: '确认发布', cancelButtonText: '继续编辑', confirmButtonColor: dialogConfirmColor() })
   } catch {

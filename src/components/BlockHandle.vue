@@ -41,6 +41,7 @@ const top = ref(0)
 const currentPos = ref(0)
 
 let wrapper: HTMLElement | null = null
+let scroller: HTMLElement | null = null
 let hideTimer: ReturnType<typeof setTimeout> | null = null
 const HIDE_DELAY_MS = 350
 
@@ -70,18 +71,39 @@ function hideNow(): void {
   if (!showMenu.value) visible.value = false
 }
 
-function resolveBlock(target: HTMLElement): { index: number; position: number } | null {
+/**
+ * 用「鼠标纵坐标落在哪个顶层块的矩形内」来定位，
+ * 而不是依赖 event.target 的 DOM 归属：
+ * 图片/视频/音频等 NodeView 内部结构复杂，target 可能落在子层，
+ * 之前按 target 反查会出现手柄停留在上一个块、或位置忽上忽下的问题。
+ */
+function blockAtPoint(event: MouseEvent): { pos: number; rect: DOMRect } | null {
   const view = props.editor.view
   const children = Array.from(view.dom.children) as HTMLElement[]
-  const index = children.findIndex((child) => child === target || child.contains(target))
-  if (index < 0) return null
-  let position = -1
+  if (!children.length) return null
+  const rects = children.map((child) => child.getBoundingClientRect())
+  let index = rects.findIndex((rect) => event.clientY >= rect.top && event.clientY <= rect.bottom)
+  // 落在块之间的空隙时，归到最近的那个块，避免手柄突然跳走。
+  if (index < 0) {
+    let nearest = -1
+    let distance = Number.POSITIVE_INFINITY
+    rects.forEach((rect, i) => {
+      const d = Math.min(Math.abs(event.clientY - rect.top), Math.abs(event.clientY - rect.bottom))
+      if (d < distance) {
+        distance = d
+        nearest = i
+      }
+    })
+    if (nearest < 0 || distance > 24) return null
+    index = nearest
+  }
+  let pos = -1
   let cursor = 0
-  props.editor.state.doc.forEach((_node, offset) => {
-    if (cursor === index) position = offset
+  view.state.doc.forEach((_node, offset) => {
+    if (cursor === index) pos = offset
     cursor += 1
   })
-  return position >= 0 ? { index, position } : null
+  return pos >= 0 ? { pos, rect: rects[index] } : null
 }
 
 function onMouseMove(event: MouseEvent): void {
@@ -90,17 +112,14 @@ function onMouseMove(event: MouseEvent): void {
   // 鼠标在手柄自身（含菜单）上时不刷新位置、不隐藏。
   if (root.value?.contains(target)) return
   clearHideTimer()
-  const view = props.editor.view
-  const resolved = resolveBlock(target)
+  const resolved = blockAtPoint(event)
   if (!resolved) {
     scheduleHide()
     return
   }
-  const children = Array.from(view.dom.children) as HTMLElement[]
-  const rect = children[resolved.index].getBoundingClientRect()
   const parentRect = wrapper?.getBoundingClientRect()
-  currentPos.value = resolved.position
-  top.value = parentRect ? rect.top - parentRect.top : rect.top
+  currentPos.value = resolved.pos
+  top.value = parentRect ? resolved.rect.top - parentRect.top : resolved.rect.top
   visible.value = true
 }
 
@@ -118,6 +137,10 @@ function onDocClick(event: MouseEvent): void {
   if (!showMenu.value) return
   if (root.value?.contains(event.target as Node)) return
   closeMenu()
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && showMenu.value) closeMenu()
 }
 
 function closeMenu(): void {
@@ -183,11 +206,16 @@ function move(direction: 1 | -1): void {
 onMounted(() => {
   const dom = props.editor.view.dom as HTMLElement
   wrapper = dom.closest('.writer-editor') as HTMLElement | null
-  // 监听整个 .writer-editor（包含内容区与手柄），这样从块移动到手柄时不会触发 mouseleave。
+  scroller = dom.closest('.overflow-y-auto') as HTMLElement | null
+  // 监听整个 .writer-editor（包含内容区与手柄），从块移动到手柄时不会触发 mouseleave。
   const host = wrapper ?? dom
   host.addEventListener('mousemove', onMouseMove)
   host.addEventListener('mouseleave', scheduleHide)
   document.addEventListener('click', onDocClick)
+  document.addEventListener('keydown', onKeydown)
+  // 内容或滚动位置变化后，旧的块坐标已失效，直接隐藏避免手柄停在错误位置。
+  props.editor.on('update', hideNow)
+  scroller?.addEventListener('scroll', hideNow, { passive: true })
 })
 
 onBeforeUnmount(() => {
@@ -197,6 +225,9 @@ onBeforeUnmount(() => {
   host.removeEventListener('mousemove', onMouseMove)
   host.removeEventListener('mouseleave', scheduleHide)
   document.removeEventListener('click', onDocClick)
+  document.removeEventListener('keydown', onKeydown)
+  props.editor.off('update', hideNow)
+  scroller?.removeEventListener('scroll', hideNow)
 })
 </script>
 

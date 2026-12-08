@@ -423,7 +423,7 @@ function postPayload(draft: Draft, remote?: HaloPost) {
       metadata: remote?.metadata ?? { name: draft.postName },
       spec: {
         ...remote?.spec,
-        title: draft.title.trim(),
+        title: draft.title.trim() || '无标题文章',
         slug: draft.slug,
         categories: draft.categories,
         tags: draft.tags,
@@ -467,7 +467,8 @@ export async function saveDraftToHalo(
   settings: HaloSettings,
   publish: boolean,
 ): Promise<{ permalink?: string; published: boolean }> {
-  if (!draft.title.trim()) throw new HaloApiError('请先填写文章标题')
+  // 允许不写标题：与编辑器占位一致，自动补为《无标题文章》。
+  if (!draft.title.trim()) draft.title = '无标题文章'
   draft.slug = draft.slug.trim() || await generateHaloPostSlug(draft, settings)
   let savedPost: HaloPost
 

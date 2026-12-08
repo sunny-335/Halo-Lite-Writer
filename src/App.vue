@@ -84,27 +84,42 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog } from 'vant'
-import { Files, FolderTree, Images, PenLine, Plus, Settings, SquarePen } from 'lucide-vue-next'
+import { Files, FolderTree, Images, PenLine, Plus, Settings, SquarePen, Zap } from 'lucide-vue-next'
 import PatDialog from './components/PatDialog.vue'
 import { useAuthStore } from './stores/auth'
 import { useDraftStore } from './stores/drafts'
 import { useSettingsStore } from './stores/settings'
+import { useMomentsStore } from './stores/moments'
 import { dialogConfirmColor } from './stores/theme'
 import { hasDraftContent } from './lib/utils'
 
-const navigation = [
+interface NavItem {
+  name: string
+  label: string
+  icon: unknown
+}
+
+const baseNavigation: NavItem[] = [
   { name: 'editor', label: '编辑', icon: SquarePen },
   { name: 'attachments', label: '附件库', icon: Images },
   { name: 'drafts', label: '草稿箱', icon: Files },
   { name: 'taxonomy', label: '分类标签', icon: FolderTree },
   { name: 'settings', label: '设置', icon: Settings },
-] as const
+]
 
 const route = useRoute()
 const router = useRouter()
 const draftsStore = useDraftStore()
 const settings = useSettingsStore()
 const auth = useAuthStore()
+const momentsStore = useMomentsStore()
+// 「瞬间」是可选插件，未安装或未启用时不出现该菜单。
+const navigation = computed<NavItem[]>(() => {
+  if (!momentsStore.supported) return baseNavigation
+  const items = [...baseNavigation]
+  items.splice(3, 0, { name: 'moments', label: '瞬间', icon: Zap })
+  return items
+})
 const patVisible = ref(false)
 const currentQuery = computed(() => draftsStore.currentDraft ? { id: draftsStore.currentDraft.id } : {})
 const isLoginPage = computed(() => route.name === 'login')
@@ -132,6 +147,7 @@ async function logout(): Promise<void> {
     return
   }
   auth.logout()
+  momentsStore.reset()
   await router.replace({ name: 'login' })
 }
 
@@ -146,6 +162,7 @@ watch(
   async (loggedIn) => {
     if (!loggedIn) return
     await draftsStore.initialize()
+    void momentsStore.detect()
     window.addEventListener('online', retryPendingSync)
 
     const recoverable = draftsStore.drafts.find(

@@ -1,7 +1,7 @@
 import { Node } from '@tiptap/core'
 import { VueNodeViewRenderer } from '@tiptap/vue-3'
 import ImageBlockNode from './ImageBlockNode.vue'
-import { mediaFrameStyle } from './mediaStyles'
+import { mediaFigureStyle, mediaInnerStyle, parseMediaSize } from './mediaStyles'
 
 export interface ImageBlockStorage {
   openLibrary: (position: number) => void
@@ -34,7 +34,7 @@ export const ImageBlock = Node.create<Record<string, never>, ImageBlockStorage>(
       },
       size: {
         default: 'large',
-        parseHTML: (element) => element.getAttribute('data-size') ?? 'large',
+        parseHTML: (element) => parseMediaSize(element),
       },
     }
   },
@@ -49,16 +49,22 @@ export const ImageBlock = Node.create<Record<string, never>, ImageBlockStorage>(
   renderHTML({ node }) {
     const { src, alt, href, caption, size } = node.attrs
     if (!src) return ['figure', { 'data-type': 'image-block' }]
-    const image: [string, Record<string, string>] = ['img', { src, alt: alt || '', loading: 'lazy' }]
+    // 尺寸/对齐写在 img 自身：Halo 重新解析时即使丢弃 figure，显示效果也不会丢。
+    const image: [string, Record<string, string>] = ['img', {
+      src,
+      alt: alt || '',
+      loading: 'lazy',
+      style: mediaInnerStyle(size, 'center'),
+    }]
     const body: unknown = href
-      ? ['a', { href, target: '_blank', rel: 'noopener noreferrer' }, image]
+      ? ['a', { href, target: '_blank', rel: 'noopener noreferrer', style: 'display:block;' }, image]
       : image
     const children: unknown[] = [body]
-    if (caption) children.push(['figcaption', {}, caption])
+    if (caption) children.push(['figcaption', { style: 'text-align:center;font-size:0.85em;color:#8a8a8a;margin-top:0.5em;' }, caption])
     return ['figure', {
       'data-type': 'image-block',
       'data-size': size || 'large',
-      style: mediaFrameStyle(size, 'center'),
+      style: mediaFigureStyle(),
     }, ...children]
   },
 

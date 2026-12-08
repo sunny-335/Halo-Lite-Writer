@@ -249,6 +249,8 @@ export const useDraftStore = defineStore('drafts', () => {
       return false
     }
     const draft = clone(source)
+    // 标题留空也允许同步，统一补《无标题文章》并回写到编辑器。
+    if (!draft.title.trim()) draft.title = '无标题文章'
     const action: PendingAction = publish ? 'publish' : 'save'
     setSyncState(draft, 'syncing', action)
     await saveDraftRecord(draft, false)
@@ -265,6 +267,7 @@ export const useDraftStore = defineStore('drafts', () => {
       const changedDuringSync = active !== null && active.updatedAt !== draft.updatedAt
       const resultDraft = active && changedDuringSync ? clone(active) : draft
       resultDraft.slug = draft.slug
+      resultDraft.title = resultDraft.title.trim() || draft.title
       resultDraft.syncStatus = changedDuringSync ? 'local' : result.published ? 'published' : 'saved'
       resultDraft.lastSyncedAt = Date.now()
       resultDraft.pendingAction = undefined
