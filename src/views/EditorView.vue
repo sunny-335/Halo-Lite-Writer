@@ -1,7 +1,8 @@
 <template>
   <section class="flex h-full min-h-0 flex-col bg-white">
     <header class="flex h-16 shrink-0 items-center justify-between border-b border-zinc-100 px-3 md:px-6">
-      <div class="flex min-w-0 items-center gap-3 pl-1">
+      <div class="flex min-w-0 items-center gap-1 md:gap-3">
+        <button type="button" class="header-icon shrink-0" aria-label="返回文章列表" title="返回文章列表" @click="backToArticles"><ArrowLeft :size="19" stroke-width="1.8" /></button>
         <div class="min-w-0">
           <div class="flex items-center gap-2"><h1 class="text-sm font-semibold">写作</h1><SyncStatus v-if="draft" :status="draft.syncStatus" class="hidden sm:inline-flex" /></div>
           <p class="mt-0.5 truncate text-[10px] text-zinc-400">{{ saveLabel }}</p>
@@ -23,6 +24,7 @@
             <span v-if="isEmpty" class="pointer-events-none absolute left-0 top-0 text-[17px] leading-[1.85] text-zinc-300">开始书写，输入 / 可插入组件…</span>
             <EditorContent :editor="editor" class="min-h-[30vh]" />
             <BlockHandle v-if="editor" :editor="editor" />
+            <TableInsertControls v-if="editor" :editor="editor" />
           </div>
           <div v-if="toolbarState.formatPainter" class="mt-6 flex items-center justify-end border-t border-zinc-100 pt-3 text-[11px] text-zinc-400">
             <span class="rounded-full bg-zinc-900 px-3 py-1 text-[10px] text-white">格式刷已启用，请选择目标文字</span>
@@ -107,7 +109,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type Component } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
 import type { Editor } from '@tiptap/core'
@@ -128,12 +130,14 @@ import TableHeader from '@tiptap/extension-table-header'
 import TableCell from '@tiptap/extension-table-cell'
 import TextAlign from '@tiptap/extension-text-align'
 import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from 'vant'
-import { CloudUpload, Settings2, X, Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, Type, ImagePlus as ImagePlusIcon, Images as ImagesIcon, Video as VideoIcon, Music as MusicIcon, Globe, Table2 as TableIcon, SquareCode, TextQuote, Minus, List, ListOrdered, ListChecks, Paperclip } from 'lucide-vue-next'
-import AttachmentLibrary from '../components/AttachmentLibrary.vue'
+import { CloudUpload, Settings2, X, ArrowLeft, Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, Type, ImagePlus as ImagePlusIcon, Images as ImagesIcon, Video as VideoIcon, Music as MusicIcon, Globe, Table2 as TableIcon, SquareCode, TextQuote, Minus, List, ListOrdered, ListChecks, Paperclip } from 'lucide-vue-next'
+// 附件库体积较大（含上传、预览、排序逻辑），按需异步加载，编辑器首屏不再为它付出解析成本。
+const AttachmentLibrary = defineAsyncComponent(() => import('../components/AttachmentLibrary.vue'))
 import EditorToolbar from '../components/EditorToolbar.vue'
 import PostSettingsDialog from '../components/PostSettingsDialog.vue'
 import SyncStatus from '../components/SyncStatus.vue'
 import BlockHandle from '../components/BlockHandle.vue'
+import TableInsertControls from '../components/TableInsertControls.vue'
 import EditorOutline, { type OutlineItem } from '../components/EditorOutline.vue'
 import SearchReplacePanel from '../components/SearchReplacePanel.vue'
 import { SearchReplace } from '../editor/searchReplace'
@@ -473,8 +477,13 @@ function setHeading(level: number): void {
   else editor.value.chain().focus().setHeading({ level: level as 1 | 2 | 3 | 4 | 5 | 6 }).run()
 }
 
-function insertBlock(type: string, attrs: Record<string, unknown> = {}): void {
-  editor.value?.chain().focus().insertContent({ type, attrs }).run()
+/**
+ * 插入块。`focus` 默认为 true；从附件库弹窗选完素材后必须传 false，
+ * 否则会把焦点抢回正文，移动端会立刻弹出系统输入键盘。
+ */
+function insertBlock(type: string, attrs: Record<string, unknown> = {}, focus = true): void {
+  const chain = focus ? editor.value?.chain().focus() : editor.value?.chain()
+  chain?.insertContent({ type, attrs }).run()
 }
 
 function openAttachmentUpload(): void {
@@ -776,13 +785,13 @@ function selectLibraryAttachment(attachment: HaloAttachment, url: string): void 
       const node = editor.value.state.doc.nodeAt(galleryTargetPosition)
       if (node?.type.name === 'galleryBlock') {
         const images = [...((node.attrs.images ?? []) as GalleryImage[]), { src: url, alt, aspectRatio: 0 }]
-        editor.value.chain().focus().setNodeSelection(galleryTargetPosition).updateAttributes('galleryBlock', { images }).run()
+        editor.value.chain().setNodeSelection(galleryTargetPosition).updateAttributes('galleryBlock', { images }).run()
         if (!librarySelectedUrls.value.includes(url)) librarySelectedUrls.value = [...librarySelectedUrls.value, url]
         showSuccessToast('已添加到图片集')
         return
       }
     }
-    insertBlock('galleryBlock', { images: [{ src: url, alt, aspectRatio: 0 }] })
+    insertBlock('galleryBlock', { images: [{ src: url, alt, aspectRatio: 0 }] }, false)
     galleryTargetPosition = null
     showAttachmentLibrary.value = false
     return
@@ -794,9 +803,9 @@ function selectLibraryAttachment(attachment: HaloAttachment, url: string): void 
       return
     }
     if (imageTargetPosition !== null && editor.value?.state.doc.nodeAt(imageTargetPosition)?.type.name === 'imageBlock') {
-      editor.value.chain().focus().setNodeSelection(imageTargetPosition).updateAttributes('imageBlock', { src: url, alt }).run()
+      editor.value.chain().setNodeSelection(imageTargetPosition).updateAttributes('imageBlock', { src: url, alt }).run()
     } else {
-      insertBlock('imageBlock', { src: url, alt, href: '', caption: '' })
+      insertBlock('imageBlock', { src: url, alt, href: '', caption: '' }, false)
     }
     imageTargetPosition = null
     showAttachmentLibrary.value = false
@@ -811,9 +820,9 @@ function selectLibraryAttachment(attachment: HaloAttachment, url: string): void 
   }
   const nodeType = expected === 'video' ? 'videoBlock' : 'audioBlock'
   if (mediaTargetPosition !== null && editor.value?.state.doc.nodeAt(mediaTargetPosition)?.type.name === nodeType) {
-    editor.value.chain().focus().setNodeSelection(mediaTargetPosition).updateAttributes(nodeType, { src: url, title: alt }).run()
+    editor.value.chain().setNodeSelection(mediaTargetPosition).updateAttributes(nodeType, { src: url, title: alt }).run()
   } else {
-    insertBlock(nodeType, { src: url, title: alt })
+    insertBlock(nodeType, { src: url, title: alt }, false)
   }
   mediaTargetPosition = null
   showAttachmentLibrary.value = false
@@ -833,7 +842,7 @@ async function onAttachmentFileChange(event: Event): Promise<void> {
       showToast(`开始上传 ${file.name}`)
       try {
         const url = await uploadAttachment(file, settings.config, (value) => { uploadProgress.value = value })
-        editor.value?.chain().focus().insertContentAt(insertAt, { type: 'text', text: file.name, marks: [{ type: 'link', attrs: { href: url, target: '_blank' } }] }).run()
+        editor.value?.chain().insertContentAt(insertAt, { type: 'text', text: file.name, marks: [{ type: 'link', attrs: { href: url, target: '_blank' } }] }).run()
         insertAt = editor.value?.state.selection.to ?? insertAt
         showSuccessToast(`${file.name} 已插入`)
       } catch (error) {
@@ -844,6 +853,12 @@ async function onAttachmentFileChange(event: Event): Promise<void> {
     uploading.value = false
     uploadProgress.value = 0
   }
+}
+
+async function backToArticles(): Promise<void> {
+  window.clearTimeout(saveTimer)
+  await store.persistCurrent()
+  await router.push({ name: 'drafts' })
 }
 
 async function saveToHalo(): Promise<void> {

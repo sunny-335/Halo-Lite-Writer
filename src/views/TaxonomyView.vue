@@ -29,11 +29,6 @@
             </button>
           </div>
 
-          <form class="mb-5 flex gap-2 rounded-xl border border-zinc-200 bg-white p-3 shadow-sm" @submit.prevent="create">
-            <input v-model="newName" class="h-10 min-w-0 flex-1 rounded-lg border border-zinc-200 bg-zinc-50 px-3 text-sm outline-none focus:border-zinc-500 focus:bg-white" :placeholder="`快速新建${tab === 'category' ? '分类' : '标签'}名称`" :aria-label="`新建${tab === 'category' ? '分类' : '标签'}名称`" />
-            <button type="submit" class="primary-button" :disabled="creating"><van-loading v-if="creating" size="14" /><Plus v-else :size="16" /> 创建</button>
-          </form>
-
           <div v-if="loading" class="space-y-2">
             <van-skeleton v-for="index in 5" :key="index" class="rounded-xl border border-zinc-200 bg-white p-4" title />
           </div>
@@ -120,9 +115,7 @@ const tab = ref<TaxonomyKind>('category')
 const categories = ref<HaloTaxonomy[]>([])
 const tags = ref<HaloTaxonomy[]>([])
 const loading = ref(false)
-const creating = ref(false)
 const saving = ref(false)
-const newName = ref('')
 const showEditor = ref(false)
 const editingName = ref<string | null>(null)
 const editorError = ref('')
@@ -180,28 +173,6 @@ async function load(): Promise<void> {
     showFailToast(error instanceof Error ? error.message : '分类标签加载失败')
   } finally {
     loading.value = false
-  }
-}
-
-async function create(): Promise<void> {
-  const name = newName.value.trim()
-  if (!name) {
-    showFailToast(`请输入${kindLabel.value}名称`)
-    return
-  }
-  creating.value = true
-  // 固定当前 tab，避免 await 期间切换分类/标签后写错列表。
-  const kind = tab.value
-  try {
-    const created = await createTaxonomy(kind, name, settings.config)
-    if (kind === 'category') categories.value = [...categories.value, created]
-    else tags.value = [...tags.value, created]
-    newName.value = ''
-    showSuccessToast('创建成功')
-  } catch (error) {
-    showFailToast(error instanceof Error ? error.message : '创建失败')
-  } finally {
-    creating.value = false
   }
 }
 

@@ -19,6 +19,7 @@ declare module 'vue' {
     RouterView: typeof import('vue-router')['RouterView']
     SearchReplacePanel: typeof import('./components/SearchReplacePanel.vue')['default']
     SyncStatus: typeof import('./components/SyncStatus.vue')['default']
+    TableInsertControls: typeof import('./components/TableInsertControls.vue')['default']
     VanActionSheet: typeof import('vant/es')['ActionSheet']
     VanCheckbox: typeof import('vant/es')['Checkbox']
     VanCheckboxGroup: typeof import('vant/es')['CheckboxGroup']

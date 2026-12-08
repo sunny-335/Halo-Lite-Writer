@@ -2,8 +2,8 @@
   <div
     v-if="visible"
     ref="root"
-    class="absolute -left-12 z-20 hidden select-none items-center gap-0.5 md:flex"
-    :style="{ top: `${top}px` }"
+    class="fixed z-30 hidden select-none items-center gap-0.5 md:flex"
+    :style="{ left: `${left}px`, top: `${top}px` }"
     contenteditable="false"
     @mouseenter="onHandleEnter"
     @mouseleave="onHandleLeave"
@@ -37,13 +37,17 @@ const root = ref<HTMLElement | null>(null)
 const visible = ref(false)
 const hovering = ref(false)
 const showMenu = ref(false)
+const left = ref(0)
 const top = ref(0)
 const currentPos = ref(0)
 
-let wrapper: HTMLElement | null = null
-let scroller: HTMLElement | null = null
+let host: HTMLElement | null = null
 let hideTimer: ReturnType<typeof setTimeout> | null = null
+let frame = 0
+let pendingEvent: MouseEvent | null = null
 const HIDE_DELAY_MS = 350
+/** 手柄整体宽度（两个按钮 + 间隙 + 与正文的留白），用于贴到块左侧。 */
+const HANDLE_OFFSET = 56
 
 const canMoveUp = computed(() => currentPos.value > 0)
 const canMoveDown = computed(() => {
@@ -72,10 +76,10 @@ function hideNow(): void {
 }
 
 /**
- * 用「鼠标纵坐标落在哪个顶层块的矩形内」来定位，
- * 而不是依赖 event.target 的 DOM 归属：
- * 图片/视频/音频等 NodeView 内部结构复杂，target 可能落在子层，
- * 之前按 target 反查会出现手柄停留在上一个块、或位置忽上忽下的问题。
+ * 用「鼠标纵坐标落在哪个顶层块的矩形内」来定位，而不是依赖 event.target 的 DOM 归属：
+ * 图片/视频/音频等 NodeView 内部结构复杂，target 可能落在子层。
+ * 坐标统一用视口坐标（clientY / getBoundingClientRect），手柄用 position: fixed 渲染，
+ * 不再依赖 offsetParent 的定位基准，从根本上避免「手柄比块高出一截」的偏移问题。
  */
 function blockAtPoint(event: MouseEvent): { pos: number; rect: DOMRect } | null {
   const view = props.editor.view
@@ -106,21 +110,37 @@ function blockAtPoint(event: MouseEvent): { pos: number; rect: DOMRect } | null 
   return pos >= 0 ? { pos, rect: rects[index] } : null
 }
 
-function onMouseMove(event: MouseEvent): void {
-  if (showMenu.value) return
-  const target = event.target as HTMLElement
-  // 鼠标在手柄自身（含菜单）上时不刷新位置、不隐藏。
-  if (root.value?.contains(target)) return
+function place(rect: DOMRect): void {
+  left.value = Math.max(4, Math.round(rect.left - HANDLE_OFFSET))
+  top.value = Math.round(rect.top)
+}
+
+function applyPointer(event: MouseEvent): void {
   clearHideTimer()
   const resolved = blockAtPoint(event)
   if (!resolved) {
     scheduleHide()
     return
   }
-  const parentRect = wrapper?.getBoundingClientRect()
   currentPos.value = resolved.pos
-  top.value = parentRect ? resolved.rect.top - parentRect.top : resolved.rect.top
+  place(resolved.rect)
   visible.value = true
+}
+
+/** mousemove 触发非常频繁，统一收敛到一帧内只做一次布局计算。 */
+function onMouseMove(event: MouseEvent): void {
+  if (showMenu.value) return
+  const target = event.target as HTMLElement | null
+  // 鼠标在手柄自身（含菜单）上时不刷新位置、不隐藏。
+  if (target && root.value?.contains(target)) return
+  pendingEvent = event
+  if (frame) return
+  frame = requestAnimationFrame(() => {
+    frame = 0
+    const pending = pendingEvent
+    pendingEvent = null
+    if (pending) applyPointer(pending)
+  })
 }
 
 function onHandleEnter(): void {
@@ -205,29 +225,27 @@ function move(direction: 1 | -1): void {
 
 onMounted(() => {
   const dom = props.editor.view.dom as HTMLElement
-  wrapper = dom.closest('.writer-editor') as HTMLElement | null
-  scroller = dom.closest('.overflow-y-auto') as HTMLElement | null
+  host = (dom.closest('.writer-editor') as HTMLElement | null) ?? dom
   // 监听整个 .writer-editor（包含内容区与手柄），从块移动到手柄时不会触发 mouseleave。
-  const host = wrapper ?? dom
   host.addEventListener('mousemove', onMouseMove)
   host.addEventListener('mouseleave', scheduleHide)
   document.addEventListener('click', onDocClick)
   document.addEventListener('keydown', onKeydown)
-  // 内容或滚动位置变化后，旧的块坐标已失效，直接隐藏避免手柄停在错误位置。
+  // 任意滚动容器滚动后旧坐标失效，直接隐藏，避免手柄停在错误位置。
+  document.addEventListener('scroll', hideNow, { capture: true, passive: true })
+  // 内容变化后块坐标同样会变。
   props.editor.on('update', hideNow)
-  scroller?.addEventListener('scroll', hideNow, { passive: true })
 })
 
 onBeforeUnmount(() => {
   clearHideTimer()
-  const dom = props.editor.view.dom as HTMLElement
-  const host = wrapper ?? dom
-  host.removeEventListener('mousemove', onMouseMove)
-  host.removeEventListener('mouseleave', scheduleHide)
+  if (frame) cancelAnimationFrame(frame)
+  host?.removeEventListener('mousemove', onMouseMove)
+  host?.removeEventListener('mouseleave', scheduleHide)
   document.removeEventListener('click', onDocClick)
   document.removeEventListener('keydown', onKeydown)
+  document.removeEventListener('scroll', hideNow, { capture: true })
   props.editor.off('update', hideNow)
-  scroller?.removeEventListener('scroll', hideNow)
 })
 </script>
 

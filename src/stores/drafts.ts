@@ -4,7 +4,7 @@ import { showFailToast, showLoadingToast, showSuccessToast } from 'vant'
 import type { Draft, DraftSnapshot, HaloPost, PendingAction, PostSettingsValue } from '../types'
 import { db, deleteDraftRecord, listDeletedDrafts, listDrafts, listSnapshots, saveDraftRecord } from '../db'
 import { createId, currentAccountOwner, hasDraftContent } from '../lib/utils'
-import { saveDraftToHalo, fetchPostContent, fetchRemotePosts, unwrapListedPost } from '../lib/halo'
+import { saveDraftToHalo, fetchPostContent, fetchRemotePosts, postVersion, unwrapListedPost } from '../lib/halo'
 import { scheduleAccountPush, syncAccountFromServer } from '../lib/accountSync'
 import { useSettingsStore } from './settings'
 
@@ -40,6 +40,9 @@ export const useDraftStore = defineStore('drafts', () => {
   const currentDraft = ref<Draft | null>(null)
   const initialized = ref(false)
   const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  /** 最近一次自动拉取远端草稿的时间：短时间内重复进入文章页不再重复请求。 */
+  let lastPullAt = 0
+  const MIN_PULL_INTERVAL = 60_000
   /** 本地草稿列表：已发布且没有新改动的文章自动移出，统一在「Halo 文章」中管理。 */
   const activeDrafts = computed(() => drafts.value.filter((draft) => draft.syncStatus !== 'published'))
 
@@ -273,6 +276,7 @@ export const useDraftStore = defineStore('drafts', () => {
       resultDraft.pendingAction = undefined
       resultDraft.lastSyncError = undefined
       resultDraft.remotePermalink = result.permalink ?? resultDraft.remotePermalink
+      resultDraft.remoteVersion = result.version || resultDraft.remoteVersion
       if (active) Object.assign(active, clone(resultDraft))
       await saveDraftRecord(resultDraft, false)
       replaceInList(resultDraft)
@@ -331,6 +335,7 @@ export const useDraftStore = defineStore('drafts', () => {
       lastSyncedAt: now,
       syncStatus: post.spec.publish ? 'published' : 'saved',
       remotePermalink: post.status?.permalink,
+      remoteVersion: postVersion(post),
       scrollTop: 0,
     }
     await saveDraftRecord(draft)
@@ -342,13 +347,28 @@ export const useDraftStore = defineStore('drafts', () => {
   /**
    * 拉取 Halo 上的草稿：本地没有的自动导入；本地已存在（按文章名或别名匹配）
    * 且本地没有未同步修改时，用 Halo 上的最新内容更新，实现“在 Halo 改完回来自动同步”。
+   *
+   * 以前同步慢的根因是「每篇远端草稿都要单独请求一次正文」，这里做了三件事：
+   * 1. 用列表接口里的版本号过滤掉远端没改过的文章，直接省掉正文请求；
+   * 2. 真正需要更新的文章并发拉正文（4 路），不再逐篇串行等待；
+   * 3. 短时间内重复进入文章页直接复用上次结果。
    */
-  async function pullRemoteDrafts(): Promise<{ added: number; updated: number }> {
+  async function pullRemoteDrafts(force = false): Promise<{ added: number; updated: number }> {
     const settings = useSettingsStore()
     if (!settings.isConfigured) return { added: 0, updated: 0 }
+    if (!force && Date.now() - lastPullAt < MIN_PULL_INTERVAL) return { added: 0, updated: 0 }
+    lastPullAt = Date.now()
+
     const remote = await fetchRemotePosts(settings.config)
-    let added = 0
-    let updated = 0
+    const locals = (await db.drafts.toArray()).filter(visibleToCurrentAccount)
+    const byName = new Map<string, Draft>()
+    const bySlug = new Map<string, Draft>()
+    for (const draft of locals) {
+      byName.set(draft.postName, draft)
+      if (!draft.deletedAt && draft.slug) bySlug.set(draft.slug, draft)
+    }
+
+    const candidates: { post: HaloPost; local: Draft | null; version: string }[] = []
     for (const item of remote) {
       let post: HaloPost
       try {
@@ -358,16 +378,39 @@ export const useDraftStore = defineStore('drafts', () => {
       }
       // 已发布文章不自动导入，仍可在文章列表手动打开
       if (post.spec.publish) continue
-      const byName = await db.drafts
-        .filter((draft) => draft.postName === post.metadata.name && visibleToCurrentAccount(draft))
-        .first()
-      const local = byName ?? await db.drafts
-        .filter((draft) => !draft.deletedAt && visibleToCurrentAccount(draft) && Boolean(draft.slug) && draft.slug === post.spec.slug)
-        .first()
+      const local = byName.get(post.metadata.name) ?? bySlug.get(post.spec.slug) ?? null
       if (local?.deletedAt) continue
       // 只有已与 Halo 一致的本地草稿允许被远端覆盖，同步失败也可能包含未上传的修改。
       if (local && local.syncStatus !== 'saved') continue
-      const html = await fetchPostContent(post.metadata.name, settings.config)
+      const version = postVersion(post)
+      // 版本号一致说明远端没有改动，跳过（不再请求正文）。
+      if (local && version && local.remoteVersion === version) continue
+      candidates.push({ post, local, version })
+    }
+    if (!candidates.length) return { added: 0, updated: 0 }
+
+    const contents: (string | null)[] = new Array(candidates.length).fill(null)
+    let cursor = 0
+    const worker = async (): Promise<void> => {
+      while (cursor < candidates.length) {
+        const index = cursor
+        cursor += 1
+        try {
+          contents[index] = await fetchPostContent(candidates[index].post.metadata.name, settings.config)
+        } catch {
+          // 单篇失败不影响其它文章，下次同步会重试。
+          contents[index] = null
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(4, candidates.length) }, worker))
+
+    let added = 0
+    let updated = 0
+    for (let index = 0; index < candidates.length; index += 1) {
+      const html = contents[index]
+      if (html === null) continue
+      const { post, local, version } = candidates[index]
       if (!local) {
         await importRemotePost(post, html, false)
         added += 1
@@ -389,7 +432,16 @@ export const useDraftStore = defineStore('drafts', () => {
         && (local.publishTime ?? '') === (post.spec.publishTime ?? '')
         && (local.excerptAutoGenerate ?? true) === (post.spec.excerpt?.autoGenerate ?? true)
         && (local.excerpt ?? '') === (post.spec.excerpt?.raw ?? '')
-      if (unchanged) continue
+      if (unchanged) {
+        // 内容没变也记下版本号，下次同步就能直接跳过正文请求。
+        if (version && local.remoteVersion !== version) {
+          const stamped: Draft = { ...clone(local), remoteVersion: version }
+          await saveDraftRecord(stamped, false)
+          replaceInList(stamped)
+          if (currentDraft.value?.id === stamped.id) currentDraft.value.remoteVersion = version
+        }
+        continue
+      }
       const merged: Draft = {
         ...clone(local),
         postName: post.metadata.name,
@@ -412,6 +464,7 @@ export const useDraftStore = defineStore('drafts', () => {
         pendingAction: undefined,
         lastSyncError: undefined,
         remotePermalink: post.status?.permalink ?? local.remotePermalink,
+        remoteVersion: version || local.remoteVersion,
       }
       await saveDraftRecord(merged, false)
       replaceInList(merged)
@@ -432,7 +485,7 @@ export const useDraftStore = defineStore('drafts', () => {
       if (['saved', 'published', 'syncing'].includes(draft.syncStatus)) continue
       if (await syncDraft(draft.id, false, false)) pushed += 1
     }
-    const { added, updated } = await pullRemoteDrafts()
+    const { added, updated } = await pullRemoteDrafts(true)
     return `已推送 ${pushed} 篇 · 新增 ${added} 篇 · 更新 ${updated} 篇`
   }
 

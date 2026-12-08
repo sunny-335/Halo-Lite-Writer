@@ -2,7 +2,7 @@
   <RouterView v-if="isLoginPage" />
   <div v-else class="flex h-dvh w-full overflow-hidden bg-white md:bg-[#f7f7f8]">
     <aside class="hidden w-[236px] shrink-0 flex-col border-r border-zinc-200/80 bg-[#fafafa] px-4 py-6 md:flex">
-      <RouterLink to="/editor" class="mb-8 flex items-center gap-3 px-2">
+      <RouterLink :to="{ name: 'home' }" class="mb-8 flex items-center gap-3 px-2">
         <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-sm">
           <PenLine :size="20" stroke-width="1.8" />
         </span>
@@ -26,7 +26,7 @@
           v-for="item in navigation"
           :key="item.name"
           :to="{ name: item.name }"
-          class="flex h-11 items-center gap-3 rounded-xl px-3 text-sm text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900"
+          class="nav-link"
           active-class="!bg-zinc-200/70 !font-medium !text-zinc-900"
         >
           <component :is="item.icon" :size="19" stroke-width="1.8" />
@@ -34,25 +34,34 @@
         </RouterLink>
       </nav>
 
+      <RouterLink
+        :to="{ name: 'taxonomy' }"
+        class="mt-4 flex h-10 items-center gap-3 rounded-xl px-3 text-[13px] text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-800"
+        active-class="!font-medium !text-zinc-900"
+      >
+        <FolderTree :size="17" stroke-width="1.8" />
+        分类与标签
+      </RouterLink>
+
       <div class="mt-auto">
         <div class="rounded-xl border border-zinc-200/80 bg-white p-3 shadow-sm">
-        <div class="flex items-center gap-2 text-xs font-medium text-zinc-600">
-          <span class="h-2 w-2 rounded-full" :class="settings.isConfigured ? 'bg-emerald-500' : 'bg-amber-500'" />
-          {{ settings.isConfigured ? 'Halo 已连接' : '待配置令牌' }}
-        </div>
-        <p class="mt-1.5 truncate text-[11px] text-zinc-400">
-          {{ settings.config.siteUrl || '尚未登录站点' }}
-        </p>
-        <p v-if="auth.maskedToken" class="mt-1 truncate font-mono text-[10px] text-zinc-300">{{ auth.maskedToken }}</p>
-        <div class="mt-3 flex gap-1.5">
-          <button type="button" class="session-button flex-1" @click="patVisible = true">令牌</button>
-          <button type="button" class="session-button flex-1" @click="logout">退出</button>
-        </div>
+          <div class="flex items-center gap-2 text-xs font-medium text-zinc-600">
+            <span class="h-2 w-2 rounded-full" :class="settings.isConfigured ? 'bg-emerald-500' : 'bg-amber-500'" />
+            {{ settings.isConfigured ? 'Halo 已连接' : '待配置令牌' }}
+          </div>
+          <p class="mt-1.5 truncate text-[11px] text-zinc-400">
+            {{ settings.config.siteUrl || '尚未登录站点' }}
+          </p>
+          <p v-if="auth.maskedToken" class="mt-1 truncate font-mono text-[10px] text-zinc-300">{{ auth.maskedToken }}</p>
+          <div class="mt-3 flex gap-1.5">
+            <button type="button" class="session-button flex-1" @click="patVisible = true">令牌</button>
+            <button type="button" class="session-button flex-1" @click="logout">退出</button>
+          </div>
         </div>
       </div>
     </aside>
 
-    <main class="h-dvh min-w-0 flex-1 overflow-hidden pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">
+    <main class="h-dvh min-w-0 flex-1 overflow-hidden pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-0">
       <RouterView v-slot="{ Component }">
         <Transition name="page" mode="out-in">
           <component :is="Component" />
@@ -61,17 +70,17 @@
     </main>
 
     <nav
-      class="safe-bottom fixed inset-x-0 bottom-0 z-40 flex h-[calc(4rem+env(safe-area-inset-bottom))] items-start justify-around border-t border-zinc-200/80 bg-white/95 px-2 pt-1.5 backdrop-blur-xl md:hidden"
+      class="safe-bottom fixed inset-x-0 bottom-0 z-40 flex h-[calc(3.75rem+env(safe-area-inset-bottom))] items-start justify-around border-t border-zinc-200/80 bg-white/95 px-1 pt-1.5 backdrop-blur-xl md:hidden"
       aria-label="主导航"
     >
       <RouterLink
         v-for="item in navigation"
         :key="item.name"
-        :to="{ name: item.name, query: item.name === 'editor' ? currentQuery : undefined }"
-        class="flex h-12 min-w-16 flex-col items-center justify-center gap-0.5 rounded-xl px-3 text-zinc-400 transition"
+        :to="{ name: item.name }"
+        class="flex h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl text-zinc-400 transition active:bg-zinc-100"
         active-class="!text-zinc-900"
       >
-        <component :is="item.icon" :size="21" stroke-width="1.8" />
+        <component :is="item.icon" :size="20" stroke-width="1.8" />
         <span class="text-[10px] font-medium">{{ item.label }}</span>
       </RouterLink>
     </nav>
@@ -84,7 +93,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog } from 'vant'
-import { Files, FolderTree, Images, PenLine, Plus, Settings, SquarePen, Zap } from 'lucide-vue-next'
+import { Files, FolderTree, House, Images, PenLine, Plus, Settings, Zap } from 'lucide-vue-next'
 import PatDialog from './components/PatDialog.vue'
 import { useAuthStore } from './stores/auth'
 import { useDraftStore } from './stores/drafts'
@@ -100,10 +109,9 @@ interface NavItem {
 }
 
 const baseNavigation: NavItem[] = [
-  { name: 'editor', label: '编辑', icon: SquarePen },
+  { name: 'home', label: '首页', icon: House },
+  { name: 'drafts', label: '文章', icon: Files },
   { name: 'attachments', label: '附件库', icon: Images },
-  { name: 'drafts', label: '草稿箱', icon: Files },
-  { name: 'taxonomy', label: '分类标签', icon: FolderTree },
   { name: 'settings', label: '设置', icon: Settings },
 ]
 
@@ -117,11 +125,10 @@ const momentsStore = useMomentsStore()
 const navigation = computed<NavItem[]>(() => {
   if (!momentsStore.supported) return baseNavigation
   const items = [...baseNavigation]
-  items.splice(3, 0, { name: 'moments', label: '瞬间', icon: Zap })
+  items.splice(2, 0, { name: 'moments', label: '瞬间', icon: Zap })
   return items
 })
 const patVisible = ref(false)
-const currentQuery = computed(() => draftsStore.currentDraft ? { id: draftsStore.currentDraft.id } : {})
 const isLoginPage = computed(() => route.name === 'login')
 
 async function newDraft() {
@@ -202,8 +209,10 @@ onBeforeUnmount(() => {
 .page-leave-to {
   opacity: 0;
 }
+.nav-link {
+  @apply flex h-11 items-center gap-3 rounded-xl px-3 text-sm text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900;
+}
 .session-button {
   @apply flex h-8 items-center justify-center rounded-lg border border-zinc-200 text-[11px] font-medium text-zinc-500 transition hover:bg-zinc-50 hover:text-zinc-800;
 }
 </style>
-

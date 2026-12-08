@@ -27,7 +27,7 @@
           <article
             v-for="card in cards"
             :key="card.raw.metadata.name"
-            class="attachment-card group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition"
+            class="attachment-card group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm"
             :class="isSelected(card) ? 'border-zinc-200 opacity-70' : 'hover:border-zinc-400'"
             :style="selectable && !isSelected(card) ? 'cursor:pointer' : ''"
             @click="onCardClick(card)"
@@ -246,7 +246,8 @@ const cards = computed<AttachmentCard[]>(() => attachments.value.filter(matchesK
 let queryId = 0
 
 async function fetchPage(pageNumber: number) {
-  return fetchAttachments(settings.config, { page: pageNumber, size: 48, keyword: keyword.value })
+  // 首屏只取 24 个：附件库卡顿主要来自大量原图解码，减少一次性渲染量能明显顺滑。
+  return fetchAttachments(settings.config, { page: pageNumber, size: 24, keyword: keyword.value })
 }
 
 /** 视频/音频通常只占附件库的一小部分，命中太少时自动向后翻页，避免误显示「没有文件」。 */

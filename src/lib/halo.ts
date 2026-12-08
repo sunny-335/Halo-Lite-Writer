@@ -394,6 +394,22 @@ export function unwrapListedPost(item: ListedPost): HaloPost {
   throw new HaloApiError('Halo 返回了无法识别的文章数据')
 }
 
+/**
+ * 文章的远端版本标记：Halo 每次更新都会自增 metadata.version，
+ * 取不到时退回 Kubernetes 的 resourceVersion。用于判断「远端有没有改动」，
+ * 避免每次同步都把所有草稿的正文逐篇重新拉一遍。
+ */
+export function postVersion(item: ListedPost | HaloPost): string {
+  let metadata: Record<string, unknown>
+  try {
+    metadata = unwrapListedPost(item as ListedPost).metadata as unknown as Record<string, unknown>
+  } catch {
+    return ''
+  }
+  const value = metadata.version ?? metadata.resourceVersion ?? metadata.generation
+  return value === undefined || value === null ? '' : String(value)
+}
+
 export async function fetchPostContent(name: string, settings: HaloSettings): Promise<string> {
   const result = await haloRequest<{ raw?: string; content?: string }>(
     `/apis/api.console.halo.run/v1alpha1/posts/${encodeURIComponent(name)}/head-content`,
@@ -466,7 +482,7 @@ export async function saveDraftToHalo(
   draft: Draft,
   settings: HaloSettings,
   publish: boolean,
-): Promise<{ permalink?: string; published: boolean }> {
+): Promise<{ permalink?: string; published: boolean; version: string }> {
   // 允许不写标题：与编辑器占位一致，自动补为《无标题文章》。
   if (!draft.title.trim()) draft.title = '无标题文章'
   draft.slug = draft.slug.trim() || await generateHaloPostSlug(draft, settings)
@@ -512,6 +528,7 @@ export async function saveDraftToHalo(
   return {
     permalink: savedPost.status?.permalink,
     published: publish || Boolean(savedPost.spec?.publish),
+    version: postVersion(savedPost),
   }
 }
 

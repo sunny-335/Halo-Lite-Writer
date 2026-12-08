@@ -1,5 +1,4 @@
 export const ACCOUNT_STORAGE_KEY = 'halo-lite-writer-account'
-import { slugify as haloSlugify } from 'transliteration'
 
 export type PostSlugGenerationStrategy = 'generateByTitle' | 'timestamp' | 'shortUUID' | 'UUID'
 
@@ -63,17 +62,19 @@ export function slugify(title: string, fallback: string): string {
   return slug || `post-${fallback.slice(0, 8)}`
 }
 
-export function generatePostSlug(
+export async function generatePostSlug(
   title: string,
   strategy: PostSlugGenerationStrategy,
   fallback: string,
-): string {
+): Promise<string> {
   if (strategy === 'timestamp') return Date.now().toString()
   if (strategy === 'UUID') return createId()
   if (strategy === 'shortUUID') {
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
     return Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => alphabet[byte % alphabet.length]).join('')
   }
+  // 拼音转换表体积较大，只在真正按标题生成别名时才按需加载，避免拖慢首屏。
+  const { slugify: haloSlugify } = await import('transliteration')
   return haloSlugify(title, { trim: true }) || slugify(title, fallback)
 }
 

@@ -2,10 +2,13 @@
   <section class="flex h-full min-h-0 flex-col bg-[#fafafa]">
     <header class="flex h-16 shrink-0 items-center justify-between border-b border-zinc-200/70 bg-white px-4 md:px-8">
       <div>
-        <h1 class="text-lg font-semibold tracking-tight">草稿箱</h1>
+        <h1 class="text-lg font-semibold tracking-tight">文章</h1>
         <p class="mt-0.5 text-[11px] text-zinc-400">{{ store.activeDrafts.length }} 篇本地文章 · 回收站 {{ store.deletedDrafts.length }} 篇</p>
       </div>
       <div class="flex items-center gap-2">
+        <button type="button" class="icon-button" aria-label="分类与标签" title="分类与标签" @click="router.push({ name: 'taxonomy' })">
+          <FolderTree :size="18" />
+        </button>
         <button v-if="tab === 'local' && settings.isConfigured" type="button" class="icon-button" aria-label="同步草稿" title="推送本地草稿到 Halo，并拉取其它设备的草稿" :disabled="syncing" @click="syncAll">
           <RefreshCw :size="18" :class="{ 'animate-spin': syncing }" />
         </button>
@@ -160,10 +163,10 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import type { ActionSheetAction } from 'vant'
 import { showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast, showToast } from 'vant'
-import { ArrowRight, CloudOff, CloudUpload, ExternalLink, MoreHorizontal, Plus, RefreshCw, RotateCcw, SquarePen, Trash2 } from 'lucide-vue-next'
+import { ArrowRight, CloudOff, CloudUpload, ExternalLink, FolderTree, MoreHorizontal, Plus, RefreshCw, RotateCcw, SquarePen, Trash2 } from 'lucide-vue-next'
 
 type DraftAction = ActionSheetAction & { value: 'settings' | 'history' | 'delete' }
 type RemoteAction = ActionSheetAction & { value: 'edit' | 'publish' | 'unpublish' | 'delete' }
@@ -185,6 +188,7 @@ import { useDraftStore } from '../stores/drafts'
 import { useSettingsStore } from '../stores/settings'
 
 const router = useRouter()
+const route = useRoute()
 const store = useDraftStore()
 const settings = useSettingsStore()
 const tab = ref<'local' | 'remote' | 'trash'>('local')
@@ -437,7 +441,8 @@ async function editRemote(item: ListedPost): Promise<void> {
 onMounted(async () => {
   await store.initialize()
   await store.refreshList()
-  // 打开草稿箱时自动同步 Halo 上的草稿改动（按文章名或别名匹配）。
+  if (route.query.tab === 'remote') await openRemote()
+  // 打开文章列表时自动同步 Halo 上的草稿改动（按文章名或别名匹配）。
   if (settings.isConfigured) {
     void store.pullRemoteDrafts().then(({ added, updated }) => {
       if (added || updated) showToast(`已从 Halo 同步：新增 ${added} 篇，更新 ${updated} 篇`)

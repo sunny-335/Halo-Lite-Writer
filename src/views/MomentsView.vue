@@ -55,7 +55,7 @@
           <div v-if="loading && !items.length" class="flex justify-center py-12"><van-loading size="22" /></div>
           <van-empty v-else-if="!items.length" image-size="80" description="还没有瞬间，写下第一条吧" />
           <section v-else class="mt-5 space-y-1">
-            <article v-for="entry in items" :key="entry.moment.metadata.name" class="rounded-xl px-1 py-3 transition hover:bg-zinc-50/70">
+            <article v-for="entry in items" :key="entry.moment.metadata.name" class="moment-item rounded-xl px-1 py-3 transition hover:bg-zinc-50/70">
               <div class="flex gap-3">
                 <img v-if="entry.owner?.avatar" :src="avatarOf(entry)" alt="" class="h-9 w-9 shrink-0 rounded-full object-cover" />
                 <span v-else class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-200 text-xs font-medium text-zinc-600">{{ authorOf(entry).slice(0, 1) }}</span>
@@ -128,20 +128,42 @@
 
     <!-- 发布时间 -->
     <van-popup v-model:show="showTimePicker" position="bottom" round teleport="body">
-      <div class="flex items-center justify-between px-4 pt-3">
-        <button type="button" class="text-xs text-zinc-500" @click="resetReleaseTime">恢复当前时间</button>
-        <span class="text-xs font-medium text-zinc-700">发布时间</span>
-        <span class="text-xs text-zinc-400">{{ formatDateTime(releaseAt) }}</span>
+      <div class="px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4">
+        <div class="flex items-center justify-between">
+          <span class="text-sm font-semibold text-zinc-800">发布时间</span>
+          <button type="button" class="text-xs text-zinc-500 underline-offset-2 hover:underline" @click="resetReleaseTime">恢复当前时间</button>
+        </div>
+
+        <!-- 桌面端：直接输入日期与时间 -->
+        <div class="mt-4 hidden gap-3 md:flex">
+          <input v-model="nativeDate" type="date" class="time-field flex-1" :min="minDateText" aria-label="发布日期" />
+          <input v-model="nativeTime" type="time" class="time-field flex-1" aria-label="发布时间" />
+        </div>
+
+        <!-- 移动端：滚轮选择；桌面端鼠标滚轮也会逐格调整 -->
+        <div class="md:hidden">
+          <van-picker-group
+            :tabs="['日期', '时间']"
+            next-step-text="下一步"
+            @confirm="confirmReleaseTime"
+            @cancel="showTimePicker = false"
+          >
+            <div @wheel="onWheel('date', $event)">
+              <van-date-picker v-model="pickerDate" :show-toolbar="false" :min-date="minDate" />
+            </div>
+            <div @wheel="onWheel('time', $event)">
+              <van-time-picker v-model="pickerTime" :show-toolbar="false" />
+            </div>
+          </van-picker-group>
+        </div>
+
+        <p class="mt-3 text-center text-[11px] text-zinc-400">当前：{{ formatDateTime(releaseAt) }}</p>
+
+        <div class="mt-3 hidden gap-2 md:flex">
+          <button type="button" class="moment-tool h-10 flex-1 justify-center" @click="showTimePicker = false">取消</button>
+          <button type="button" class="h-10 flex-1 rounded-lg bg-zinc-900 text-xs font-medium text-white" @click="confirmReleaseTime">确定</button>
+        </div>
       </div>
-      <van-picker-group
-        :tabs="['选择日期', '选择时间']"
-        next-step-text="下一步"
-        @confirm="confirmReleaseTime"
-        @cancel="showTimePicker = false"
-      >
-        <van-date-picker v-model="pickerDate" :show-toolbar="false" :min-date="minDate" />
-        <van-time-picker v-model="pickerTime" :show-toolbar="false" />
-      </van-picker-group>
     </van-popup>
 
     <!-- 详情预览 -->
@@ -177,17 +199,19 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { showConfirmDialog, showFailToast, showImagePreview, showSuccessToast } from 'vant'
 import { CalendarClock, ExternalLink, Heart, Images, MessageCircle, MoreHorizontal, Pencil, RefreshCw, Trash2, X } from 'lucide-vue-next'
-import Sortable from 'sortablejs'
-import AttachmentLibrary from '../components/AttachmentLibrary.vue'
+import type Sortable from 'sortablejs'
 import type { HaloAttachment } from '../types'
 import { createMoment, deleteMoment, fetchMoments, updateMoment, type ListedMoment, type MomentMedia } from '../lib/moments'
 import { useSettingsStore } from '../stores/settings'
 import { useAuthStore } from '../stores/auth'
 import { useMomentsStore } from '../stores/moments'
+
+// 附件库只在打开选图时才会用到，异步加载避免拖慢瞬间页首屏。
+const AttachmentLibrary = defineAsyncComponent(() => import('../components/AttachmentLibrary.vue'))
 
 const MAX_IMAGES = 9
 
@@ -217,8 +241,29 @@ const showTimePicker = ref(false)
 const releaseAt = ref(new Date())
 const minDate = new Date(new Date().getFullYear(), 0, 1)
 const pad = (value: number) => String(value).padStart(2, '0')
-const pickerDate = ref<string[]>([String(releaseAt.value.getFullYear()), pad(releaseAt.value.getMonth() + 1), pad(releaseAt.value.getDate())])
-const pickerTime = ref<string[]>([pad(releaseAt.value.getHours()), pad(releaseAt.value.getMinutes())])
+
+function dateParts(date: Date): string[] {
+  return [String(date.getFullYear()), pad(date.getMonth() + 1), pad(date.getDate())]
+}
+
+function timeParts(date: Date): string[] {
+  return [pad(date.getHours()), pad(date.getMinutes())]
+}
+
+function toDateInput(date: Date): string {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+function toTimeInput(date: Date): string {
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+const pickerDate = ref<string[]>(dateParts(releaseAt.value))
+const pickerTime = ref<string[]>(timeParts(releaseAt.value))
+/** 桌面端用原生输入框选日期时间：Vant 选择器只监听触摸事件，鼠标拖不动。 */
+const nativeDate = ref(toDateInput(releaseAt.value))
+const nativeTime = ref(toTimeInput(releaseAt.value))
+const minDateText = toDateInput(minDate)
 
 const selectedUrls = computed(() => media.value.map((item) => item.url))
 const canSubmit = computed(() => Boolean(content.value.trim() || media.value.length))
@@ -303,27 +348,80 @@ function onSelectImage(_attachment: HaloAttachment, url: string): void {
   media.value.push({ type: 'PHOTO', url })
 }
 
+function syncPickerFromRelease(): void {
+  pickerDate.value = dateParts(releaseAt.value)
+  pickerTime.value = timeParts(releaseAt.value)
+  nativeDate.value = toDateInput(releaseAt.value)
+  nativeTime.value = toTimeInput(releaseAt.value)
+}
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(year, month, 0).getDate()
+}
+
+/** Vant 选择器只响应触摸，桌面端补上鼠标滚轮逐格调整。 */
+function onWheel(kind: 'date' | 'time', event: WheelEvent): void {
+  const column = (event.target as HTMLElement | null)?.closest('.van-picker-column')
+  if (!(column instanceof HTMLElement) || !column.parentElement) return
+  const index = Array.from(column.parentElement.children).indexOf(column)
+  if (index < 0) return
+  event.preventDefault()
+  const step = event.deltaY > 0 ? 1 : -1
+  if (kind === 'date') stepDate(index, step)
+  else stepTime(index, step)
+}
+
+function stepDate(index: number, step: number): void {
+  const [year, month, day] = pickerDate.value.map(Number)
+  let nextYear = year
+  let nextMonth = month
+  let nextDay = day
+  if (index === 0) nextYear = Math.max(minDate.getFullYear(), year + step)
+  if (index === 1) nextMonth = month + step > 12 ? 1 : month + step < 1 ? 12 : month + step
+  if (index === 2) nextDay = day + step
+  nextDay = Math.min(Math.max(nextDay, 1), daysInMonth(nextYear, nextMonth))
+  pickerDate.value = [String(nextYear), pad(nextMonth), pad(nextDay)]
+}
+
+function stepTime(index: number, step: number): void {
+  const [hour, minute] = pickerTime.value.map(Number)
+  const nextHour = index === 0 ? (hour + step + 24) % 24 : hour
+  const nextMinute = index === 1 ? (minute + step + 60) % 60 : minute
+  pickerTime.value = [pad(nextHour), pad(nextMinute)]
+}
+
 function openTimePicker(): void {
-  pickerDate.value = [String(releaseAt.value.getFullYear()), pad(releaseAt.value.getMonth() + 1), pad(releaseAt.value.getDate())]
-  pickerTime.value = [pad(releaseAt.value.getHours()), pad(releaseAt.value.getMinutes())]
+  syncPickerFromRelease()
   showTimePicker.value = true
 }
 
 function resetReleaseTime(): void {
   releaseAt.value = new Date()
-  pickerDate.value = [String(releaseAt.value.getFullYear()), pad(releaseAt.value.getMonth() + 1), pad(releaseAt.value.getDate())]
-  pickerTime.value = [pad(releaseAt.value.getHours()), pad(releaseAt.value.getMinutes())]
+  syncPickerFromRelease()
   showTimePicker.value = false
 }
 
+function isDesktopLayout(): boolean {
+  return window.matchMedia('(min-width: 768px)').matches
+}
+
 function confirmReleaseTime(): void {
-  const now = new Date()
-  const year = Number(pickerDate.value[0]) || now.getFullYear()
-  const month = Number(pickerDate.value[1]) || 1
-  const day = Number(pickerDate.value[2]) || 1
-  const hour = Number(pickerTime.value[0]) || 0
-  const minute = Number(pickerTime.value[1]) || 0
-  const next = new Date(year, month - 1, day, hour, minute, 0, 0)
+  let next: Date
+  if (isDesktopLayout()) {
+    if (!nativeDate.value || !nativeTime.value) {
+      showFailToast('请选择日期和时间')
+      return
+    }
+    next = new Date(`${nativeDate.value}T${nativeTime.value}:00`)
+  } else {
+    const now = new Date()
+    const year = Number(pickerDate.value[0]) || now.getFullYear()
+    const month = Number(pickerDate.value[1]) || 1
+    const day = Number(pickerDate.value[2]) || 1
+    const hour = Number(pickerTime.value[0]) || 0
+    const minute = Number(pickerTime.value[1]) || 0
+    next = new Date(year, month - 1, day, hour, minute, 0, 0)
+  }
   if (Number.isNaN(next.getTime())) {
     showFailToast('发布时间不合法')
     return
@@ -454,25 +552,27 @@ onMounted(async () => {
   await momentsStore.detect()
   await reload()
   await nextTick()
-  if (mediaGrid.value) {
-    sortable = Sortable.create(mediaGrid.value, {
-      animation: 150,
-      // 用统一拖拽影子挂到 body，避免被块内容器裁切；序号不属于拖拽内容。
-      forceFallback: true,
-      fallbackOnBody: true,
-      fallbackTolerance: 3,
-      ghostClass: 'moment-ghost',
-      onStart: (event) => event.item.classList.add('moment-dragging'),
-      onEnd: ({ oldIndex, newIndex, item }) => {
-        item.classList.remove('moment-dragging')
-        if (oldIndex === undefined || newIndex === undefined || oldIndex === newIndex) return
-        const next = [...media.value]
-        const [moved] = next.splice(oldIndex, 1)
-        next.splice(newIndex, 0, moved)
-        media.value = next
-      },
-    })
-  }
+  const grid = mediaGrid.value
+  if (!grid) return
+  // 拖拽排序只在选完图片后才有意义，动态引入避免首屏解析 sortablejs。
+  const { default: SortableFactory } = await import('sortablejs')
+  sortable = SortableFactory.create(grid, {
+    animation: 150,
+    // 用统一拖拽影子挂到 body，避免被块内容器裁切；序号不属于拖拽内容。
+    forceFallback: true,
+    fallbackOnBody: true,
+    fallbackTolerance: 3,
+    ghostClass: 'moment-ghost',
+    onStart: (event) => event.item.classList.add('moment-dragging'),
+    onEnd: ({ oldIndex, newIndex, item }) => {
+      item.classList.remove('moment-dragging')
+      if (oldIndex === undefined || newIndex === undefined || oldIndex === newIndex) return
+      const next = [...media.value]
+      const [moved] = next.splice(oldIndex, 1)
+      next.splice(newIndex, 0, moved)
+      media.value = next
+    },
+  })
 })
 
 onBeforeRouteLeave(() => {
@@ -488,11 +588,21 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .moment-tool {
-  @apply flex h-8 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs text-zinc-600 transition hover:bg-zinc-50 disabled:opacity-40;
+  @apply flex h-9 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-xs text-zinc-600 transition hover:bg-zinc-50 disabled:opacity-40 md:h-8 md:px-2.5;
+}
+
+.time-field {
+  @apply h-11 rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-800 outline-none transition focus:border-zinc-500 focus:bg-white;
+}
+
+/* 长列表里每张瞬间卡片都包含图片，交给浏览器按需渲染可显著减少滚动卡顿 */
+.moment-item {
+  content-visibility: auto;
+  contain-intrinsic-size: 140px;
 }
 
 .moment-menu-button {
-  @apply flex h-7 w-7 items-center justify-center rounded-md text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700;
+  @apply flex h-9 w-9 items-center justify-center rounded-md text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700 md:h-7 md:w-7;
 }
 
 .moment-menu {

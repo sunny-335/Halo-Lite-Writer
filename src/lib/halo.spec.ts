@@ -25,7 +25,7 @@ afterEach(() => {
 describe('Halo API integration', () => {
   it('creates and publishes a post through the fixed proxy base', async () => {
     const post: HaloPost = {
-      metadata: { name: 'writer-test' },
+      metadata: { name: 'writer-test', version: 4 },
       spec: { title: '测试文章', slug: '测试文章', publish: false },
       status: { permalink: '/archives/test' },
     }
@@ -75,15 +75,15 @@ describe('Halo API integration', () => {
     })
     expect(fetchMock.mock.calls[2][0]).toBe('/halo-api/apis/api.console.halo.run/v1alpha1/posts/writer-test/publish')
     expect(fetchMock.mock.calls[2][1].method).toBe('PUT')
-    expect(result).toEqual({ permalink: '/archives/test', published: true })
+    expect(result).toEqual({ permalink: '/archives/test', published: true, version: '4' })
   })
 
-  it('generates slugs with the same strategies as Halo', () => {
-    expect(generatePostSlug('Hello Halo', 'generateByTitle', 'fallback')).toBe('hello-halo')
-    expect(generatePostSlug('测试文章', 'generateByTitle', 'fallback')).toBe('ce-shi-wen-zhang')
-    expect(generatePostSlug('任意标题', 'timestamp', 'fallback')).toMatch(/^\d{13}$/)
-    expect(generatePostSlug('任意标题', 'shortUUID', 'fallback')).toMatch(/^[A-Za-z0-9]{8}$/)
-    expect(generatePostSlug('任意标题', 'UUID', 'fallback')).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  it('generates slugs with the same strategies as Halo', async () => {
+    expect(await generatePostSlug('Hello Halo', 'generateByTitle', 'fallback')).toBe('hello-halo')
+    expect(await generatePostSlug('测试文章', 'generateByTitle', 'fallback')).toBe('ce-shi-wen-zhang')
+    expect(await generatePostSlug('任意标题', 'timestamp', 'fallback')).toMatch(/^\d{13}$/)
+    expect(await generatePostSlug('任意标题', 'shortUUID', 'fallback')).toMatch(/^[A-Za-z0-9]{8}$/)
+    expect(await generatePostSlug('任意标题', 'UUID', 'fallback')).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
   })
 
   it('does not retry authentication failures', async () => {

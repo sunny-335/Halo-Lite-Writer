@@ -65,8 +65,8 @@ async function submit(): Promise<void> {
   error.value = ''
   try {
     await auth.login({ ...form })
-    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/editor'
-    await router.replace(redirect.startsWith('/') ? redirect : '/editor')
+    const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/'
+    await router.replace(redirect.startsWith('/') ? redirect : '/')
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : '登录失败，请检查域名与账号密码'
   }

@@ -1,8 +1,8 @@
 <template>
   <section class="flex h-full min-h-0 flex-col bg-[#fafafa]">
     <header class="flex h-16 shrink-0 items-center justify-between border-b border-zinc-200/70 bg-white px-4 md:px-8">
-      <div><h1 class="text-lg font-semibold tracking-tight">设置</h1><p class="mt-0.5 text-[11px] text-zinc-400">账号令牌、存储策略与编辑器快捷键</p></div>
-      <span class="rounded-full border border-zinc-200 bg-white px-3 py-1 text-[10px] font-medium text-zinc-400">Halo 2.27+</span>
+      <div><h1 class="text-lg font-semibold tracking-tight">设置</h1><p class="mt-0.5 text-[11px] text-zinc-400">账号令牌、存储策略与界面偏好</p></div>
+      <span class="hidden rounded-full border border-zinc-200 bg-white px-3 py-1 text-[10px] font-medium text-zinc-400 sm:inline-flex">Halo 2.27+</span>
     </header>
 
     <div class="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8 md:py-8">
@@ -83,7 +83,8 @@
           </div>
         </section>
 
-        <section class="settings-card">
+        <!-- 编辑器快捷键只在桌面端有意义（移动端没有物理键盘），小屏隐藏 -->
+        <section class="settings-card hidden md:block">
           <div class="mb-5 flex items-start gap-3">
             <span class="settings-icon"><Keyboard :size="19" /></span>
             <div class="min-w-0 flex-1"><h2 class="text-sm font-semibold">编辑器快捷键</h2><p class="mt-1 text-xs leading-5 text-zinc-400">点击输入框后按下新组合键，Delete 可清除。「保存文章」在页面任意位置生效，其余在编辑器内生效。</p></div>

@@ -48,6 +48,8 @@ export interface Draft {
   pendingAction?: PendingAction
   lastSyncError?: string
   remotePermalink?: string
+  /** Halo 侧的版本标记：与上次拉取一致时说明远端没改过，可跳过正文请求。 */
+  remoteVersion?: string
   cursor?: CursorPosition
   scrollTop: number
 }
