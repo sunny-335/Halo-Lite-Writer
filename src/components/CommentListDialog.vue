@@ -73,12 +73,16 @@ const rows = computed<Row[]>(() => {
   const walk = (list: CommentView[], depth: number): void => {
     for (const item of list) {
       result.push({ view: item, depth })
-      if (item.replies.length) walk(item.replies, 1)
+      if (item.replies.length) walk(item.replies, depth + 1)
     }
   }
   walk(items.value, 0)
   return result
 })
+
+function countAll(list: CommentView[]): number {
+  return list.reduce((sum, item) => sum + 1 + countAll(item.replies), 0)
+}
 
 function initial(item: CommentView): string {
   return item.author.displayName.trim().slice(0, 1).toUpperCase()
@@ -90,7 +94,7 @@ async function load(): Promise<void> {
   try {
     const result = await fetchSubjectComments(settings.config, { group: props.group, kind: props.kind, name: props.name })
     items.value = result
-    total.value = result.reduce((sum, item) => sum + 1 + item.replies.length, 0)
+    total.value = countAll(result)
   } catch (cause) {
     showFailToast(cause instanceof Error ? cause.message : '评论加载失败')
   } finally {

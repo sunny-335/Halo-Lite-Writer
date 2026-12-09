@@ -10,6 +10,8 @@ import type { HaloSettings } from '../types'
 const COMMENT_API = '/apis/content.halo.run/v1alpha1/comments'
 const COMMENT_CONSOLE_API = '/apis/api.console.halo.run/v1alpha1/comments'
 const COMMENT_PUBLIC_API = '/apis/api.halo.run/v1alpha1/comments'
+const REPLY_API = '/apis/content.halo.run/v1alpha1/replies'
+const REPLY_CONSOLE_API = '/apis/api.console.halo.run/v1alpha1/replies'
 
 export interface CommentOwner {
   kind?: string
@@ -33,6 +35,18 @@ export interface CommentSpec {
   ipAddress?: string
   userAgent?: string
   creationTime?: string
+  /** 回复所属评论的 metadata.name。 */
+  commentName?: string
+}
+
+/** 评论串的统计信息，用于展示回复数与待审核回复数。 */
+export interface CommentStatus {
+  replyCount?: number
+  visibleReplyCount?: number
+  pendingReplyCount?: number
+  lastReplyTime?: string
+  unreadReplyCount?: number
+  hasNewReply?: boolean
 }
 
 export interface HaloComment {
@@ -40,7 +54,7 @@ export interface HaloComment {
   kind?: string
   metadata: { name: string; version?: number; creationTimestamp?: string; [key: string]: unknown }
   spec: CommentSpec
-  status?: Record<string, unknown>
+  status?: CommentStatus
 }
 
 export interface CommentSubject {
@@ -55,6 +69,12 @@ export interface ListedComment {
   comment: HaloComment
   owner?: CommentOwner
   subject?: CommentSubject
+  permalink?: string
+}
+
+export interface ListedReply {
+  reply: HaloComment
+  owner?: CommentOwner
   permalink?: string
 }
 
@@ -79,7 +99,11 @@ export interface CommentQuery {
   page: number
   size: number
   keyword?: string
-  approved?: boolean
+  /**
+   * approved=true 仅返回已通过评论；approved=false 是「待审核」的评论串语义：
+   * 既包含自身待审核的评论，也包含带待审核回复的已通过评论。
+   */
+  status?: 'pending' | 'approved'
 }
 
 export interface CommentAuthor {
@@ -91,6 +115,7 @@ export interface CommentAuthor {
 /** 页面统一使用的评论结构（管理页与弹窗共用）。 */
 export interface CommentView {
   name: string
+  kind: 'comment' | 'reply'
   author: CommentAuthor
   time: string
   html: string
@@ -101,6 +126,8 @@ export interface CommentView {
   subjectTitle: string
   subjectUrl: string
   permalink: string
+  replyCount: number
+  pendingReplyCount: number
   replies: CommentView[]
 }
 
@@ -110,10 +137,27 @@ export async function fetchComments(settings: HaloSettings, query: CommentQuery)
   search.set('page', String(query.page))
   search.set('size', String(query.size))
   if (query.keyword) search.set('keyword', query.keyword)
-  // 注意：approved 参数在该接口里是「包含待审核回复的评论串」语义，
-  // 会混入已通过的评论，这里改用 fieldSelector 精确过滤。
-  if (query.approved !== undefined) search.set('fieldSelector', `spec.approved=${query.approved}`)
+  if (query.status) search.set('approved', query.status === 'approved' ? 'true' : 'false')
   return haloRequest<CommentListResult<ListedComment>>(`${COMMENT_CONSOLE_API}?${search.toString()}`, settings)
+}
+
+/** 读取某条评论下的全部回复（含待审核与被隐藏的回复）。 */
+export async function fetchCommentReplies(
+  settings: HaloSettings,
+  commentName: string,
+  size = 50,
+): Promise<CommentView[]> {
+  const search = new URLSearchParams({
+    commentName,
+    page: '1',
+    size: String(size),
+    sort: 'spec.creationTime,asc',
+  })
+  const result = await haloRequest<CommentListResult<ListedReply>>(
+    `${REPLY_CONSOLE_API}?${search.toString()}`,
+    settings,
+  )
+  return (result.items ?? []).map((item) => normalizeReply(item))
 }
 
 /** 按主题（文章 / 瞬间）读取公开评论，含回复。 */
@@ -142,14 +186,31 @@ export async function updateComment(
   patch: Partial<CommentSpec>,
   settings: HaloSettings,
 ): Promise<HaloComment> {
-  const name = comment.metadata.name
+  return patchExtension(COMMENT_API, comment.metadata.name, patch, settings)
+}
+
+/** 更新某条回复的状态（审核通过、隐藏等）。 */
+export async function updateReply(
+  reply: HaloComment,
+  patch: Partial<CommentSpec>,
+  settings: HaloSettings,
+): Promise<HaloComment> {
+  return patchExtension(REPLY_API, reply.metadata.name, patch, settings)
+}
+
+async function patchExtension(
+  path: string,
+  name: string,
+  patch: Partial<CommentSpec>,
+  settings: HaloSettings,
+): Promise<HaloComment> {
   // 先取最新版本，避免 metadata.version 落后导致更新被拒绝。
-  const fresh = await haloRequest<HaloComment>(`${COMMENT_API}/${encodeURIComponent(name)}`, settings)
+  const fresh = await haloRequest<HaloComment>(`${path}/${encodeURIComponent(name)}`, settings)
   const body: HaloComment = {
     ...fresh,
     spec: { ...fresh.spec, ...patch },
   }
-  return haloRequest<HaloComment>(`${COMMENT_API}/${encodeURIComponent(name)}`, settings, {
+  return haloRequest<HaloComment>(`${path}/${encodeURIComponent(name)}`, settings, {
     method: 'PUT',
     body,
   })
@@ -158,6 +219,11 @@ export async function updateComment(
 /** 删除评论。 */
 export async function deleteComment(name: string, settings: HaloSettings): Promise<void> {
   await haloRequest<void>(`${COMMENT_API}/${encodeURIComponent(name)}`, settings, { method: 'DELETE' })
+}
+
+/** 删除某条回复。 */
+export async function deleteReply(name: string, settings: HaloSettings): Promise<void> {
+  await haloRequest<void>(`${REPLY_API}/${encodeURIComponent(name)}`, settings, { method: 'DELETE' })
 }
 
 /** 以当前账号回复评论。 */
@@ -189,6 +255,16 @@ function authorOf(owner: CommentOwner | undefined): CommentAuthor {
   }
 }
 
+/** 控制台返回的 owner 与 spec.owner 各带一部分注解，合并后才能取到网站与头像。 */
+function mergedOwner(primary?: CommentOwner, fallback?: CommentOwner): CommentOwner | undefined {
+  if (!primary && !fallback) return undefined
+  return {
+    ...fallback,
+    ...primary,
+    annotations: { ...fallback?.annotations, ...primary?.annotations },
+  }
+}
+
 function stripTags(html: string): string {
   return html.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim()
 }
@@ -207,11 +283,14 @@ export function commentSubjectTitle(item: ListedComment): string {
 /** 把控制台列表项转换成页面使用的结构。 */
 export function normalizeListed(item: ListedComment, siteUrl: string): CommentView {
   const spec = item.comment.spec
-  const owner = item.owner ?? spec.owner
+  const owner = mergedOwner(item.owner, spec.owner)
   const permalink = item.subject?.status?.permalink ?? ''
+  const status = item.comment.status
+  const site = siteUrl.replace(/\/$/, '')
   return {
     name: item.comment.metadata.name,
-    author: authorOf({ ...spec.owner, ...owner, annotations: { ...spec.owner?.annotations, ...owner?.annotations } }),
+    kind: 'comment',
+    author: authorOf(owner),
     time: spec.creationTime || item.comment.metadata.creationTimestamp || '',
     html: spec.content || spec.raw || '',
     text: stripTags(spec.raw || spec.content || ''),
@@ -219,18 +298,44 @@ export function normalizeListed(item: ListedComment, siteUrl: string): CommentVi
     hidden: Boolean(spec.hidden),
     subjectKind: item.subject?.kind ?? spec.subjectRef?.kind ?? '',
     subjectTitle: commentSubjectTitle(item),
-    subjectUrl: permalink ? `${siteUrl.replace(/\/$/, '')}${permalink}` : '',
-    permalink: item.permalink ? `${siteUrl.replace(/\/$/, '')}${item.permalink}` : '',
+    subjectUrl: permalink ? `${site}${permalink}` : '',
+    permalink: item.permalink ? `${site}${item.permalink}` : '',
+    replyCount: status?.replyCount ?? 0,
+    pendingReplyCount: status?.pendingReplyCount ?? 0,
+    replies: [],
+  }
+}
+
+/** 把控制台回复列表项转换成页面使用的结构。 */
+export function normalizeReply(item: ListedReply): CommentView {
+  const spec = item.reply.spec
+  const owner = mergedOwner(item.owner, spec.owner)
+  return {
+    name: item.reply.metadata.name,
+    kind: 'reply',
+    author: authorOf(owner),
+    time: spec.creationTime || item.reply.metadata.creationTimestamp || '',
+    html: spec.content || spec.raw || '',
+    text: stripTags(spec.raw || spec.content || ''),
+    approved: Boolean(spec.approved),
+    hidden: Boolean(spec.hidden),
+    subjectKind: 'Reply',
+    subjectTitle: '',
+    subjectUrl: '',
+    permalink: item.permalink ?? '',
+    replyCount: 0,
+    pendingReplyCount: 0,
     replies: [],
   }
 }
 
 /** 把公开评论（含回复）转换成页面使用的结构。 */
-export function normalizePublic(comment: PublicComment): CommentView {
+export function normalizePublic(comment: PublicComment, kind: 'comment' | 'reply' = 'comment'): CommentView {
   const spec = comment.spec
   const replies = comment.replies?.items ?? []
   return {
     name: comment.metadata.name,
+    kind,
     author: authorOf(spec.owner),
     time: spec.creationTime || comment.metadata.creationTimestamp || '',
     html: spec.content || spec.raw || '',
@@ -241,6 +346,8 @@ export function normalizePublic(comment: PublicComment): CommentView {
     subjectTitle: '',
     subjectUrl: '',
     permalink: comment.permalink ?? '',
-    replies: replies.map((reply) => normalizePublic(reply)),
+    replyCount: replies.length,
+    pendingReplyCount: replies.filter((reply) => !reply.spec.approved).length,
+    replies: replies.map((reply) => normalizePublic(reply, 'reply')),
   }
 }

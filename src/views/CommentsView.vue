@@ -33,8 +33,8 @@
 
       <div v-if="!loading && !items.length" class="rounded-2xl border border-dashed border-zinc-200 bg-white px-6 py-16 text-center">
         <MessageSquare :size="28" class="mx-auto text-zinc-300" />
-        <p class="mt-3 text-sm text-zinc-500">没有符合条件的评论</p>
-        <p class="mt-1 text-[11px] text-zinc-400">评论由「评论组件」或「评论组件 Next」写入 Halo，安装任一插件后即可在这里管理。</p>
+        <p class="mt-3 text-sm text-zinc-500">{{ emptyTitle }}</p>
+        <p class="mt-1 text-[11px] text-zinc-400">{{ emptyHint }}</p>
       </div>
 
       <div v-else class="space-y-2.5">
@@ -72,6 +72,47 @@
                   <Trash2 :size="13" /> 删除
                 </button>
                 <button type="button" class="comment-action ml-auto" @click="openDetail(item)">查看</button>
+              </div>
+
+              <div v-if="item.replyCount || item.pendingReplyCount || item.replies.length" class="mt-3 border-t border-zinc-100 pt-3">
+                <div class="mb-2 flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
+                  <span>{{ item.replyCount || item.replies.length }} 条回复</span>
+                  <span v-if="item.pendingReplyCount" class="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-600">{{ item.pendingReplyCount }} 条待审核</span>
+                </div>
+                <p v-if="replyLoading[item.name]" class="text-[11px] text-zinc-300">加载回复…</p>
+                <button v-else-if="replyErrors[item.name]" type="button" class="text-[11px] text-zinc-400 underline underline-offset-2" @click="loadReplies(item)">
+                  回复加载失败，点击重试
+                </button>
+                <div v-else-if="item.replies.length" class="space-y-3">
+                  <div v-for="reply in item.replies" :key="reply.name" class="flex items-start gap-2.5">
+                    <img v-if="reply.author.avatar" :src="reply.author.avatar" :alt="reply.author.displayName" class="h-7 w-7 shrink-0 rounded-full object-cover" loading="lazy" />
+                    <span v-else class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-[10px] font-medium text-zinc-500">{{ initial(reply) }}</span>
+                    <div class="min-w-0 flex-1">
+                      <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <a v-if="reply.author.website" :href="reply.author.website" target="_blank" rel="noopener noreferrer" class="text-[11px] font-medium text-zinc-800 underline-offset-2 hover:underline">{{ reply.author.displayName }}</a>
+                        <span v-else class="text-[11px] font-medium text-zinc-800">{{ reply.author.displayName }}</span>
+                        <span class="text-[10px] text-zinc-400">{{ formatDate(reply.time) }}</span>
+                        <span class="rounded-full px-1.5 py-0.5 text-[10px]" :class="statusClass(reply)">{{ statusLabel(reply) }}</span>
+                      </div>
+                      <p class="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-zinc-600">{{ reply.text }}</p>
+                      <div class="mt-1.5 flex flex-wrap items-center gap-1">
+                        <button v-if="!reply.approved" type="button" class="comment-action text-emerald-600" @click="patchReply(item, reply, { approved: true })">
+                          <Check :size="12" /> 通过
+                        </button>
+                        <button v-if="!reply.hidden" type="button" class="comment-action" @click="patchReply(item, reply, { hidden: true })">
+                          <EyeOff :size="12" /> 隐藏
+                        </button>
+                        <button v-else type="button" class="comment-action" @click="patchReply(item, reply, { hidden: false })">
+                          <Eye :size="12" /> 显示
+                        </button>
+                        <button type="button" class="comment-action text-red-500" @click="removeReply(item, reply)">
+                          <Trash2 :size="12" /> 删除
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <p v-else class="text-[11px] text-zinc-300">暂无可见回复</p>
               </div>
             </div>
           </div>
@@ -153,7 +194,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { showConfirmDialog, showFailToast, showToast } from 'vant'
 import { Check, Eye, EyeOff, MessageSquare, RefreshCw, Reply, Search, Trash2, X } from 'lucide-vue-next'
-import { deleteComment, fetchComments, normalizeListed, replyComment, updateComment } from '../lib/comments'
+import { deleteComment, deleteReply, fetchCommentReplies, fetchComments, normalizeListed, replyComment, updateComment, updateReply } from '../lib/comments'
 import type { CommentSpec, CommentView } from '../lib/comments'
 import { useSettingsStore } from '../stores/settings'
 import { formatDate } from '../lib/utils'
@@ -173,11 +214,15 @@ const filter = ref<FilterValue>('all')
 const keyword = ref('')
 const items = ref<CommentView[]>([])
 const total = ref(0)
-const page = ref(0)
+// Halo 的分页从 1 开始，从 0 开始会导致每次「加载更多」重复请求第一页。
+const page = ref(1)
 const hasNext = ref(false)
 const loading = ref(false)
 const loadingMore = ref(false)
 const error = ref('')
+
+const replyLoading = ref<Record<string, boolean>>({})
+const replyErrors = ref<Record<string, boolean>>({})
 
 const replyVisible = ref(false)
 const replyTarget = ref<CommentView | null>(null)
@@ -187,18 +232,26 @@ const replying = ref(false)
 const detailVisible = ref(false)
 const detailComment = ref<CommentView | null>(null)
 
+const emptyTitle = computed(() => {
+  if (keyword.value.trim()) return '没有匹配的评论'
+  if (filter.value === 'pending') return '没有待审核的评论'
+  if (filter.value === 'approved') return '还没有已通过的评论'
+  return '还没有评论'
+})
+
+const emptyHint = computed(() => {
+  if (keyword.value.trim()) return '换个关键词再试试。'
+  if (filter.value === 'pending') return '所有评论都已审核通过。'
+  if (filter.value === 'approved') return '审核通过后的评论会显示在这里。'
+  return '站点收到评论后会显示在这里，可在此审核、回复与删除。'
+})
+
 function openDetail(item: CommentView): void {
   detailComment.value = item
   detailVisible.value = true
 }
 
 let keywordTimer: number | undefined
-
-const query = computed(() => {
-  if (filter.value === 'pending') return { approved: false }
-  if (filter.value === 'approved') return { approved: true }
-  return {}
-})
 
 async function load(reset = true): Promise<void> {
   if (!settings.isConfigured) {
@@ -207,29 +260,50 @@ async function load(reset = true): Promise<void> {
   }
   error.value = ''
   if (reset) {
-    page.value = 0
     loading.value = true
   } else {
     loadingMore.value = true
   }
+  const target = reset ? 1 : page.value + 1
   try {
     const result = await fetchComments(settings.config, {
-      page: page.value,
+      page: target,
       size: PAGE_SIZE,
       keyword: keyword.value.trim() || undefined,
-      ...query.value,
+      status: filter.value === 'all' ? undefined : filter.value,
     })
     const next = (result.items ?? []).map((item) => normalizeListed(item, settings.config.siteUrl))
     items.value = reset ? next : [...items.value, ...next]
+    page.value = target
     total.value = result.total ?? items.value.length
     hasNext.value = Boolean(result.hasNext)
-    if (!reset && result.hasNext) page.value += 1
+    if (reset) loadRepliesFor(next)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '评论加载失败'
     if (!reset) showFailToast(error.value)
   } finally {
     loading.value = false
     loadingMore.value = false
+  }
+}
+
+/** 评论串里只要还有回复就一并拉取，待审核回复才能直接显示出来。 */
+function loadRepliesFor(list: CommentView[]): void {
+  for (const item of list) {
+    if (item.replyCount > 0 || item.pendingReplyCount > 0) void loadReplies(item)
+  }
+}
+
+async function loadReplies(item: CommentView): Promise<void> {
+  if (replyLoading.value[item.name]) return
+  replyLoading.value = { ...replyLoading.value, [item.name]: true }
+  replyErrors.value = { ...replyErrors.value, [item.name]: false }
+  try {
+    item.replies = await fetchCommentReplies(settings.config, item.name)
+  } catch {
+    replyErrors.value = { ...replyErrors.value, [item.name]: true }
+  } finally {
+    replyLoading.value = { ...replyLoading.value, [item.name]: false }
   }
 }
 
@@ -245,7 +319,6 @@ function setFilter(value: FilterValue): void {
 
 function loadMore(): void {
   if (!hasNext.value || loadingMore.value) return
-  page.value += 1
   void load(false)
 }
 
@@ -296,6 +369,11 @@ async function submitReply(): Promise<void> {
     await replyComment(target.name, text, settings.config)
     replyVisible.value = false
     showToast('已回复')
+    const listed = items.value.find((entry) => entry.name === target.name)
+    if (listed) {
+      listed.replyCount += 1
+      void loadReplies(listed)
+    }
   } catch (cause) {
     showFailToast(cause instanceof Error ? cause.message : '回复失败')
   } finally {
@@ -314,6 +392,41 @@ async function remove(item: CommentView): Promise<void> {
     items.value = items.value.filter((entry) => entry.name !== item.name)
     total.value = Math.max(0, total.value - 1)
     if (detailComment.value?.name === item.name) detailVisible.value = false
+    showToast('已删除')
+  } catch (cause) {
+    showFailToast(cause instanceof Error ? cause.message : '删除失败')
+  }
+}
+
+/** 更新回复的审核 / 隐藏状态，并同步评论串上的待审核计数。 */
+async function patchReply(parent: CommentView, reply: CommentView, value: Partial<CommentSpec>): Promise<void> {
+  try {
+    await updateReply({ metadata: { name: reply.name }, spec: {} }, value, settings.config)
+    if ('approved' in value) {
+      const wasPending = !reply.approved
+      reply.approved = Boolean(value.approved)
+      if (wasPending !== !reply.approved) {
+        parent.pendingReplyCount = Math.max(0, parent.pendingReplyCount + (reply.approved ? -1 : 1))
+      }
+    }
+    if ('hidden' in value) reply.hidden = Boolean(value.hidden)
+    showToast('已更新')
+  } catch (cause) {
+    showFailToast(cause instanceof Error ? cause.message : '更新失败')
+  }
+}
+
+async function removeReply(parent: CommentView, reply: CommentView): Promise<void> {
+  try {
+    await showConfirmDialog({ title: '删除回复', message: '删除后无法恢复，确定继续吗？', confirmButtonColor: '#dc2626' })
+  } catch {
+    return
+  }
+  try {
+    await deleteReply(reply.name, settings.config)
+    parent.replies = parent.replies.filter((entry) => entry.name !== reply.name)
+    parent.replyCount = Math.max(0, parent.replyCount - 1)
+    if (!reply.approved) parent.pendingReplyCount = Math.max(0, parent.pendingReplyCount - 1)
     showToast('已删除')
   } catch (cause) {
     showFailToast(cause instanceof Error ? cause.message : '删除失败')

@@ -232,8 +232,9 @@ export async function testConnection(settings: HaloSettings): Promise<void> {
 
 async function fetchAllPages<T>(path: string, settings: HaloSettings): Promise<T[]> {
   const items: T[] = []
+  // Halo 的分页从 1 开始，page=0 会被当成 1，导致第一页被重复拉取。
   // 最多 20 页（2000 条），避免异常分页元数据导致死循环。
-  for (let page = 0; page < 20; page += 1) {
+  for (let page = 1; page <= 20; page += 1) {
     const query = new URLSearchParams({ page: String(page), size: '100' })
     const separator = path.includes('?') ? '&' : '?'
     const result = await haloRequest<HaloListResult<T>>(`${path}${separator}${query}`, settings)

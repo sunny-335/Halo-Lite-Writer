@@ -42,7 +42,7 @@ export async function detectMomentsSupport(settings: HaloSettings): Promise<bool
     const result = await haloRequest<HaloListResult<{
       metadata: { name: string }
       spec?: { enabled?: boolean }
-    }>>('/apis/api.core.halo.run/v1alpha1/plugins?page=1&size=200', settings)
+    }>>('/apis/plugin.halo.run/v1alpha1/plugins?page=1&size=200', settings)
     const plugin = result.items?.find((item) => item.metadata.name === 'plugin-moments')
     return Boolean(plugin && plugin.spec?.enabled !== false)
   } catch {
