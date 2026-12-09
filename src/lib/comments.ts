@@ -122,6 +122,8 @@ export interface CommentView {
   text: string
   approved: boolean
   hidden: boolean
+  /** 回复引用的上一条回复名称，用于展示「回复 @某人」。 */
+  quoteReply: string
   subjectKind: string
   subjectTitle: string
   subjectUrl: string
@@ -151,13 +153,30 @@ export async function fetchCommentReplies(
     commentName,
     page: '1',
     size: String(size),
-    sort: 'spec.creationTime,asc',
   })
-  const result = await haloRequest<CommentListResult<ListedReply>>(
-    `${REPLY_CONSOLE_API}?${search.toString()}`,
-    settings,
-  )
-  return (result.items ?? []).map((item) => normalizeReply(item))
+  try {
+    const result = await haloRequest<CommentListResult<ListedReply>>(
+      `${REPLY_CONSOLE_API}?${search.toString()}`,
+      settings,
+    )
+    return (result.items ?? []).map((item) => normalizeReply(item))
+  } catch (error) {
+    // 旧版本或权限受限时控制台回复接口可能不可用，退回核心扩展接口。
+    const fallback = new URLSearchParams({
+      page: '1',
+      size: String(size),
+      fieldSelector: `spec.commentName=${commentName}`,
+    })
+    try {
+      const result = await haloRequest<CommentListResult<HaloComment>>(
+        `${REPLY_API}?${fallback.toString()}`,
+        settings,
+      )
+      return (result.items ?? []).map((item) => normalizeCoreReply(item))
+    } catch {
+      throw error
+    }
+  }
 }
 
 /** 按主题（文章 / 瞬间）读取公开评论，含回复。 */
@@ -296,6 +315,7 @@ export function normalizeListed(item: ListedComment, siteUrl: string): CommentVi
     text: stripTags(spec.raw || spec.content || ''),
     approved: Boolean(spec.approved),
     hidden: Boolean(spec.hidden),
+    quoteReply: '',
     subjectKind: item.subject?.kind ?? spec.subjectRef?.kind ?? '',
     subjectTitle: commentSubjectTitle(item),
     subjectUrl: permalink ? `${site}${permalink}` : '',
@@ -308,21 +328,30 @@ export function normalizeListed(item: ListedComment, siteUrl: string): CommentVi
 
 /** 把控制台回复列表项转换成页面使用的结构。 */
 export function normalizeReply(item: ListedReply): CommentView {
-  const spec = item.reply.spec
-  const owner = mergedOwner(item.owner, spec.owner)
+  return normalizeReplySpec(item.reply, mergedOwner(item.owner, item.reply.spec.owner), item.permalink ?? '')
+}
+
+/** 把核心扩展接口返回的回复转换成页面使用的结构。 */
+export function normalizeCoreReply(reply: HaloComment): CommentView {
+  return normalizeReplySpec(reply, mergedOwner(reply.spec.owner), '')
+}
+
+function normalizeReplySpec(reply: HaloComment, owner: CommentOwner | undefined, permalink: string): CommentView {
+  const spec = reply.spec
   return {
-    name: item.reply.metadata.name,
+    name: reply.metadata.name,
     kind: 'reply',
     author: authorOf(owner),
-    time: spec.creationTime || item.reply.metadata.creationTimestamp || '',
+    time: spec.creationTime || reply.metadata.creationTimestamp || '',
     html: spec.content || spec.raw || '',
     text: stripTags(spec.raw || spec.content || ''),
     approved: Boolean(spec.approved),
     hidden: Boolean(spec.hidden),
+    quoteReply: spec.quoteReply ?? '',
     subjectKind: 'Reply',
     subjectTitle: '',
     subjectUrl: '',
-    permalink: item.permalink ?? '',
+    permalink,
     replyCount: 0,
     pendingReplyCount: 0,
     replies: [],
@@ -342,6 +371,7 @@ export function normalizePublic(comment: PublicComment, kind: 'comment' | 'reply
     text: stripTags(spec.raw || spec.content || ''),
     approved: Boolean(spec.approved),
     hidden: Boolean(spec.hidden),
+    quoteReply: spec.quoteReply ?? '',
     subjectKind: spec.subjectRef?.kind ?? '',
     subjectTitle: '',
     subjectUrl: '',

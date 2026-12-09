@@ -30,7 +30,8 @@ export interface HaloMoment {
 export interface ListedMoment {
   moment: HaloMoment
   owner?: { name?: string; displayName?: string; avatar?: string }
-  stats?: { upvote?: number; comment?: number }
+  /** 插件返回的统计字段：点赞数、评论总数与已通过评论数。 */
+  stats?: { upvote?: number; totalComment?: number; approvedComment?: number }
 }
 
 /**

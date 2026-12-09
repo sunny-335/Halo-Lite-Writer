@@ -26,6 +26,7 @@
                 <a v-if="row.view.author.website" :href="row.view.author.website" target="_blank" rel="noopener noreferrer" class="text-[11px] font-medium text-zinc-800 underline-offset-2 hover:underline">{{ row.view.author.displayName }}</a>
                 <span v-else class="text-[11px] font-medium text-zinc-800">{{ row.view.author.displayName }}</span>
                 <span class="text-[10px] text-zinc-400">{{ formatDate(row.view.time) }}</span>
+                <span v-if="row.depth" class="text-[10px] text-zinc-400">回复 @{{ replyTarget(row) }}</span>
               </div>
               <p class="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-zinc-600">{{ row.view.text }}</p>
             </div>
@@ -66,19 +67,37 @@ const loading = ref(false)
 interface Row {
   view: CommentView
   depth: number
+  parent: CommentView | null
 }
 
 const rows = computed<Row[]>(() => {
   const result: Row[] = []
-  const walk = (list: CommentView[], depth: number): void => {
+  const walk = (list: CommentView[], depth: number, parent: CommentView | null): void => {
     for (const item of list) {
-      result.push({ view: item, depth })
-      if (item.replies.length) walk(item.replies, depth + 1)
+      result.push({ view: item, depth, parent })
+      if (item.replies.length) walk(item.replies, depth + 1, item)
     }
   }
-  walk(items.value, 0)
+  walk(items.value, 0, null)
   return result
 })
+
+function findByName(list: CommentView[], name: string): CommentView | null {
+  for (const item of list) {
+    if (item.name === name) return item
+    const found = findByName(item.replies, name)
+    if (found) return found
+  }
+  return null
+}
+
+function replyTarget(row: Row): string {
+  if (row.view.quoteReply) {
+    const quoted = findByName(items.value, row.view.quoteReply)
+    if (quoted) return quoted.author.displayName
+  }
+  return row.parent?.author.displayName ?? row.view.author.displayName
+}
 
 function countAll(list: CommentView[]): number {
   return list.reduce((sum, item) => sum + 1 + countAll(item.replies), 0)

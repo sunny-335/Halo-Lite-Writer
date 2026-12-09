@@ -74,7 +74,7 @@
                 <button type="button" class="comment-action ml-auto" @click="openDetail(item)">查看</button>
               </div>
 
-              <div v-if="item.replyCount || item.pendingReplyCount || item.replies.length" class="mt-3 border-t border-zinc-100 pt-3">
+              <div v-if="item.replyCount || item.pendingReplyCount || item.replies.length || replyLoading[item.name] || replyErrors[item.name]" class="mt-3 border-t border-zinc-100 pt-3">
                 <div class="mb-2 flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
                   <span>{{ item.replyCount || item.replies.length }} 条回复</span>
                   <span v-if="item.pendingReplyCount" class="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-600">{{ item.pendingReplyCount }} 条待审核</span>
@@ -93,6 +93,7 @@
                         <span v-else class="text-[11px] font-medium text-zinc-800">{{ reply.author.displayName }}</span>
                         <span class="text-[10px] text-zinc-400">{{ formatDate(reply.time) }}</span>
                         <span class="rounded-full px-1.5 py-0.5 text-[10px]" :class="statusClass(reply)">{{ statusLabel(reply) }}</span>
+                        <span class="text-[10px] text-zinc-400">回复 @{{ replyTargetName(item, reply) }}</span>
                       </div>
                       <p class="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-zinc-600">{{ reply.text }}</p>
                       <div class="mt-1.5 flex flex-wrap items-center gap-1">
@@ -165,6 +166,47 @@
               <span v-else>{{ detailComment.subjectTitle }}</span>
             </p>
             <p class="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-zinc-700">{{ detailComment.text }}</p>
+          </div>
+        </div>
+
+        <div v-if="detailComment.replies.length || replyLoading[detailComment.name] || replyErrors[detailComment.name]" class="mt-3 rounded-xl bg-zinc-50 px-3 py-2.5">
+          <div class="mb-2 flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
+            <span>{{ detailComment.replies.length }} 条回复</span>
+            <span v-if="detailComment.pendingReplyCount" class="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-600">{{ detailComment.pendingReplyCount }} 条待审核</span>
+          </div>
+          <p v-if="replyLoading[detailComment.name] && !detailComment.replies.length" class="text-[11px] text-zinc-300">加载回复…</p>
+          <button v-else-if="replyErrors[detailComment.name]" type="button" class="text-[11px] text-zinc-400 underline underline-offset-2" @click="loadReplies(detailComment)">
+            回复加载失败，点击重试
+          </button>
+          <div v-else class="space-y-3">
+            <div v-for="reply in detailComment.replies" :key="reply.name" class="flex items-start gap-2.5">
+              <img v-if="reply.author.avatar" :src="reply.author.avatar" :alt="reply.author.displayName" class="h-7 w-7 shrink-0 rounded-full object-cover" loading="lazy" />
+              <span v-else class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-zinc-200 text-[10px] font-medium text-zinc-500">{{ initial(reply) }}</span>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <a v-if="reply.author.website" :href="reply.author.website" target="_blank" rel="noopener noreferrer" class="text-[11px] font-medium text-zinc-800 underline-offset-2 hover:underline">{{ reply.author.displayName }}</a>
+                  <span v-else class="text-[11px] font-medium text-zinc-800">{{ reply.author.displayName }}</span>
+                  <span class="text-[10px] text-zinc-400">{{ formatDate(reply.time) }}</span>
+                  <span class="rounded-full px-1.5 py-0.5 text-[10px]" :class="statusClass(reply)">{{ statusLabel(reply) }}</span>
+                  <span class="text-[10px] text-zinc-400">回复 @{{ replyTargetName(detailComment, reply) }}</span>
+                </div>
+                <p class="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-zinc-600">{{ reply.text }}</p>
+                <div class="mt-1.5 flex flex-wrap items-center gap-1">
+                  <button v-if="!reply.approved" type="button" class="comment-action text-emerald-600" @click="patchReply(detailComment, reply, { approved: true })">
+                    <Check :size="12" /> 通过
+                  </button>
+                  <button v-if="!reply.hidden" type="button" class="comment-action" @click="patchReply(detailComment, reply, { hidden: true })">
+                    <EyeOff :size="12" /> 隐藏
+                  </button>
+                  <button v-else type="button" class="comment-action" @click="patchReply(detailComment, reply, { hidden: false })">
+                    <Eye :size="12" /> 显示
+                  </button>
+                  <button type="button" class="comment-action text-red-500" @click="removeReply(detailComment, reply)">
+                    <Trash2 :size="12" /> 删除
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
         <div class="mt-4 flex flex-wrap items-center gap-1.5 border-t border-zinc-100 pt-3">
@@ -287,11 +329,17 @@ async function load(reset = true): Promise<void> {
   }
 }
 
-/** 评论串里只要还有回复就一并拉取，待审核回复才能直接显示出来。 */
+/** 列表里的评论都要尝试拉取回复：旧评论的 status 计数可能未同步，不能只依赖计数。 */
 function loadRepliesFor(list: CommentView[]): void {
-  for (const item of list) {
-    if (item.replyCount > 0 || item.pendingReplyCount > 0) void loadReplies(item)
+  const queue = [...list]
+  const worker = async (): Promise<void> => {
+    while (queue.length) {
+      const item = queue.shift()
+      if (!item) break
+      await loadReplies(item)
+    }
   }
+  void Promise.all(Array.from({ length: Math.min(4, queue.length) }, worker))
 }
 
 async function loadReplies(item: CommentView): Promise<void> {
@@ -305,6 +353,15 @@ async function loadReplies(item: CommentView): Promise<void> {
   } finally {
     replyLoading.value = { ...replyLoading.value, [item.name]: false }
   }
+}
+
+/** 回复引用的是同一条评论下的某条回复，找不到时视为直接回复楼主。 */
+function replyTargetName(parent: CommentView, reply: CommentView): string {
+  if (reply.quoteReply) {
+    const quoted = parent.replies.find((entry) => entry.name === reply.quoteReply)
+    if (quoted) return quoted.author.displayName
+  }
+  return parent.author.displayName
 }
 
 function reload(): void {

@@ -102,8 +102,8 @@
 
                   <footer class="mt-2 flex items-center gap-4 text-[11px] text-zinc-400">
                     <span class="flex items-center gap-1"><Heart :size="13" /> {{ entry.stats?.upvote ?? 0 }}</span>
-                    <button type="button" class="flex items-center gap-1 transition hover:text-zinc-700" :aria-label="`查看评论，共 ${entry.stats?.comment ?? 0} 条`" @click="openMomentComments(entry)">
-                      <MessageCircle :size="13" /> {{ entry.stats?.comment ?? 0 }}
+                    <button type="button" class="flex items-center gap-1 transition hover:text-zinc-700" :aria-label="`查看评论，共 ${entry.stats?.totalComment ?? 0} 条`" @click="openMomentComments(entry)">
+                      <MessageCircle :size="13" /> {{ entry.stats?.totalComment ?? 0 }}
                     </button>
                     <span v-if="entry.moment.spec.visible === 'PRIVATE'" class="rounded-full bg-zinc-100 px-2 py-0.5">私密</span>
                     <a v-if="entry.moment.status?.permalink" :href="permalink(entry)" target="_blank" rel="noopener" class="ml-auto hover:text-zinc-700" title="查看原文"><ExternalLink :size="13" /></a>
@@ -202,7 +202,7 @@
         <div class="flex items-center gap-3 border-t border-zinc-100 px-4 py-3 text-[11px] text-zinc-400">
           <span class="flex items-center gap-1"><Heart :size="13" /> {{ detailEntry.stats?.upvote ?? 0 }}</span>
           <button type="button" class="flex items-center gap-1 transition hover:text-zinc-700" @click="openMomentComments(detailEntry)">
-            <MessageCircle :size="13" /> {{ detailEntry.stats?.comment ?? 0 }}
+            <MessageCircle :size="13" /> {{ detailEntry.stats?.totalComment ?? 0 }}
           </button>
           <a v-if="detailEntry.moment.status?.permalink" :href="permalink(detailEntry)" target="_blank" rel="noopener" class="ml-auto hover:text-zinc-700">查看原文</a>
         </div>
