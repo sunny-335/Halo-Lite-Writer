@@ -61,7 +61,7 @@
           </select>
         </label>
         <label class="flex items-center gap-1.5">间距
-          <input :value="gap" type="number" min="0" max="64" class="gallery-select w-16 px-1.5" aria-label="图片间距" @change="setNumber('gap', $event, 0, 64)" /> px
+          <input :value="gap" type="number" min="4" max="64" class="gallery-select w-16 px-1.5" aria-label="图片间距" @change="setNumber('gap', $event, 4, 64)" /> px
         </label>
         <span v-if="images.length > 1" class="text-zinc-300">长按图片可拖动排序</span>
       </div>
@@ -95,7 +95,8 @@ const groupSize = computed(() => Math.min(10, Math.max(1, Number(props.node.attr
 const layout = computed(() => String(props.node.attrs.layout || 'auto'))
 const gap = computed(() => {
   const value = Number(props.node.attrs.gap ?? 8)
-  return Number.isNaN(value) || value < 0 ? 8 : value
+  // 0 是上一版错误的无缝默认值，统一显示为 8px。
+  return Number.isNaN(value) || value <= 0 ? 8 : value
 })
 
 interface GalleryRowItem {

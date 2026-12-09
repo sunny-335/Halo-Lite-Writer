@@ -278,7 +278,8 @@ export const GalleryBlock = Node.create<Record<string, never>, GalleryBlockStora
         default: 8,
         parseHTML: (element: HTMLElement) => {
           const gap = Number(element.getAttribute('data-gap'))
-          return Number.isNaN(gap) || gap < 0 ? 8 : gap
+          // 0 是上一版错误的无缝默认值，统一回落到 Halo 原生的 8px。
+          return Number.isNaN(gap) || gap <= 0 ? 8 : gap
         },
       },
     }
@@ -294,7 +295,8 @@ export const GalleryBlock = Node.create<Record<string, never>, GalleryBlockStora
     if (!images.length) return ['div', { 'data-type': 'gallery', 'data-group-size': '3', 'data-layout': 'auto', 'data-gap': '8' }]
     const groupSize = Number(node.attrs.groupSize) || 3
     const layout = String(node.attrs.layout || 'auto')
-    const gap = Number(node.attrs.gap ?? 8)
+    const rawGap = Number(node.attrs.gap ?? 8)
+    const gap = Number.isNaN(rawGap) || rawGap <= 0 ? 8 : rawGap
     const groups = images.reduce<GalleryImage[][]>((result, image, index) => {
       const groupIndex = Math.floor(index / groupSize)
       result[groupIndex] = result[groupIndex] || []
