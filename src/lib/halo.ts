@@ -433,6 +433,11 @@ async function getPost(name: string, settings: HaloSettings): Promise<HaloPost> 
   return haloRequest(`/apis/content.halo.run/v1alpha1/posts/${encodeURIComponent(name)}`, settings)
 }
 
+/** 读取单篇文章的最新状态，用于打开草稿前判断远端是否被改过。 */
+export async function fetchRemotePost(name: string, settings: HaloSettings): Promise<HaloPost> {
+  return getPost(name, settings)
+}
+
 function postPayload(draft: Draft, remote?: HaloPost) {
   return {
     post: {

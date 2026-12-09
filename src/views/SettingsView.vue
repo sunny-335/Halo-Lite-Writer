@@ -1,7 +1,7 @@
 <template>
   <section class="flex h-full min-h-0 flex-col bg-[#fafafa]">
     <header class="flex h-16 shrink-0 items-center justify-between border-b border-zinc-200/70 bg-white px-4 md:px-8">
-      <div><h1 class="text-lg font-semibold tracking-tight">设置</h1><p class="mt-0.5 text-[11px] text-zinc-400">账号令牌、存储策略与界面偏好</p></div>
+      <div><h1 class="text-lg font-semibold tracking-tight">设置</h1></div>
       <span class="hidden rounded-full border border-zinc-200 bg-white px-3 py-1 text-[10px] font-medium text-zinc-400 sm:inline-flex">Halo 2.27+</span>
     </header>
 
@@ -87,13 +87,13 @@
         <section class="settings-card hidden md:block">
           <div class="mb-5 flex items-start gap-3">
             <span class="settings-icon"><Keyboard :size="19" /></span>
-            <div class="min-w-0 flex-1"><h2 class="text-sm font-semibold">编辑器快捷键</h2><p class="mt-1 text-xs leading-5 text-zinc-400">点击输入框后按下新组合键，Delete 可清除。「保存文章」在页面任意位置生效，其余在编辑器内生效。</p></div>
+            <div class="min-w-0 flex-1"><h2 class="text-sm font-semibold">编辑器快捷键</h2><p class="mt-1 text-xs leading-5 text-zinc-400">点击输入框后按下新组合键；与其他命令重复时会提示且不生效，点击别处取消修改。Delete 可清除，「保存文章」在页面任意位置生效。</p></div>
             <button type="button" class="secondary-button !h-9 !px-3" @click="resetShortcuts"><RotateCcw :size="14" /> 重置</button>
           </div>
           <div class="grid gap-2 sm:grid-cols-2">
             <label v-for="item in SHORTCUT_DEFINITIONS" :key="item.action" class="flex h-12 items-center justify-between gap-3 rounded-xl border border-zinc-100 bg-zinc-50 px-3">
               <span class="text-xs text-zinc-600">{{ item.label }}</span>
-              <input :value="settings.config.shortcuts[item.action]" readonly class="h-8 w-32 cursor-pointer rounded-lg border border-zinc-200 bg-white px-2 text-center font-mono text-[11px] text-zinc-700 outline-none focus:border-zinc-500" placeholder="未设置" @keydown.prevent.stop="captureShortcut(item.action, $event)" />
+              <input :value="shortcutDisplay(item.action)" readonly class="h-8 w-32 cursor-pointer rounded-lg border border-zinc-200 bg-white px-2 text-center font-mono text-[11px] text-zinc-700 outline-none focus:border-zinc-500" placeholder="未设置" @keydown.prevent.stop="captureShortcut(item.action, $event)" @blur="pendingShortcut = null" />
             </label>
           </div>
         </section>
@@ -209,23 +209,46 @@ async function loadPolicies(): Promise<void> {
   }
 }
 
+const pendingShortcut = ref<{ action: ShortcutAction; value: string } | null>(null)
+
+/** 捕获中的按键先显示在输入框里；失焦即取消，恢复已保存的快捷键。 */
+function shortcutDisplay(action: ShortcutAction): string {
+  return pendingShortcut.value?.action === action
+    ? pendingShortcut.value.value
+    : settings.config.shortcuts[action]
+}
+
 function captureShortcut(action: ShortcutAction, event: KeyboardEvent): void {
   const shortcuts = { ...settings.config.shortcuts }
   if (!event.altKey && !event.ctrlKey && !event.metaKey && ['Backspace', 'Delete'].includes(event.key)) {
     shortcuts[action] = ''
+    pendingShortcut.value = { action, value: '' }
     settings.update({ shortcuts })
     return
   }
   const shortcut = shortcutFromEvent(event)
-  if (shortcut) {
-    shortcuts[action] = shortcut
-    try {
-      settings.update({ shortcuts })
-    } catch (error) {
-      showFailToast(error instanceof Error ? error.message : '快捷键不能重复')
+  if (!shortcut) {
+    if (!['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) {
+      showFailToast('快捷键需包含 Ctrl、Alt 或 Meta')
     }
-  } else if (!['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) {
-    showFailToast('快捷键需包含 Ctrl、Alt 或 Meta')
+    return
+  }
+  const conflict = (Object.keys(shortcuts) as ShortcutAction[])
+    .find((candidate) => candidate !== action && shortcuts[candidate] === shortcut)
+  if (conflict) {
+    const label = SHORTCUT_DEFINITIONS.find((item) => item.action === conflict)?.label ?? conflict
+    showFailToast(`快捷键 ${shortcut} 已被「${label}」占用，请重新按`)
+    // 不写入配置，输入框保持原来的快捷键。
+    pendingShortcut.value = null
+    return
+  }
+  shortcuts[action] = shortcut
+  pendingShortcut.value = { action, value: shortcut }
+  try {
+    settings.update({ shortcuts })
+  } catch (error) {
+    pendingShortcut.value = null
+    showFailToast(error instanceof Error ? error.message : '快捷键不能重复')
   }
 }
 

@@ -275,12 +275,10 @@ export const GalleryBlock = Node.create<Record<string, never>, GalleryBlockStora
         parseHTML: (element: HTMLElement) => element.getAttribute('data-layout') || 'auto',
       },
       gap: {
-        default: 0,
+        default: 8,
         parseHTML: (element: HTMLElement) => {
           const gap = Number(element.getAttribute('data-gap'))
-          if (Number.isNaN(gap) || gap < 0) return 0
-          // 8 是旧版本的默认值，会留下明显缝隙；按新的无缝默认布局迁移。
-          return gap === 8 ? 0 : gap
+          return Number.isNaN(gap) || gap < 0 ? 8 : gap
         },
       },
     }
@@ -293,10 +291,10 @@ export const GalleryBlock = Node.create<Record<string, never>, GalleryBlockStora
 
   renderHTML({ node }) {
     const images = (node.attrs.images ?? []) as GalleryImage[]
-    if (!images.length) return ['div', { 'data-type': 'gallery', 'data-group-size': '3', 'data-layout': 'auto', 'data-gap': '0' }]
+    if (!images.length) return ['div', { 'data-type': 'gallery', 'data-group-size': '3', 'data-layout': 'auto', 'data-gap': '8' }]
     const groupSize = Number(node.attrs.groupSize) || 3
     const layout = String(node.attrs.layout || 'auto')
-    const gap = Number(node.attrs.gap ?? 0)
+    const gap = Number(node.attrs.gap ?? 8)
     const groups = images.reduce<GalleryImage[][]>((result, image, index) => {
       const groupIndex = Math.floor(index / groupSize)
       result[groupIndex] = result[groupIndex] || []

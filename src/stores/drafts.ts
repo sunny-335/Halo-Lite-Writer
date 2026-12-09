@@ -4,7 +4,7 @@ import { showFailToast, showLoadingToast, showSuccessToast } from 'vant'
 import type { Draft, DraftSnapshot, HaloPost, PendingAction, PostSettingsValue } from '../types'
 import { db, deleteDraftRecord, listDeletedDrafts, listDrafts, listSnapshots, saveDraftRecord } from '../db'
 import { createId, currentAccountOwner, hasDraftContent } from '../lib/utils'
-import { deleteRemotePost, saveDraftToHalo, fetchPostContent, fetchRemotePosts, postVersion, unwrapListedPost } from '../lib/halo'
+import { deleteRemotePost, saveDraftToHalo, fetchPostContent, fetchRemotePost, fetchRemotePosts, postVersion, unwrapListedPost } from '../lib/halo'
 import { scheduleAccountPush, syncAccountFromServer } from '../lib/accountSync'
 import { useSettingsStore } from './settings'
 
@@ -121,12 +121,59 @@ export const useDraftStore = defineStore('drafts', () => {
   }
 
   async function openDraft(id: string): Promise<Draft> {
-    const draft = await db.drafts.get(id)
+    let draft = await db.drafts.get(id)
     if (!draft || draft.deletedAt) throw new Error('草稿不存在或已被删除')
     if (draft.owner && draft.owner !== currentAccountOwner()) throw new Error('该草稿属于其它账号')
+    // 打开前先对一次远端版本：在 Halo 编辑器里改过的内容，刷新后也能立刻看到。
+    draft = await refreshDraftFromRemote(draft)
     currentDraft.value = clone(draft)
     saveState.value = 'saved'
     return draft
+  }
+
+  /**
+   * 只刷新与 Halo 保持一致、且没有被本地修改过的草稿；
+   * 本地还有未推送的改动时以本地为准，避免覆盖。
+   */
+  async function refreshDraftFromRemote(draft: Draft): Promise<Draft> {
+    const settings = useSettingsStore()
+    if (!settings.isConfigured || !draft.lastSyncedAt || draft.deletedAt) return draft
+    if (draft.syncStatus !== 'saved') return draft
+    try {
+      const post = await fetchRemotePost(draft.postName, settings.config)
+      const version = postVersion(post)
+      if (!version || version === draft.remoteVersion) return draft
+      const html = await fetchPostContent(draft.postName, settings.config)
+      const merged: Draft = {
+        ...clone(draft),
+        postName: post.metadata.name,
+        title: post.spec.title,
+        slug: post.spec.slug,
+        html,
+        categories: [...(post.spec.categories ?? [])],
+        tags: [...(post.spec.tags ?? [])],
+        cover: post.spec.cover ?? '',
+        pinned: post.spec.pinned ?? false,
+        allowComment: post.spec.allowComment ?? true,
+        visible: post.spec.visible ?? 'PUBLIC',
+        priority: post.spec.priority ?? 0,
+        publishTime: post.spec.publishTime ?? '',
+        excerptAutoGenerate: post.spec.excerpt?.autoGenerate ?? true,
+        excerpt: post.spec.excerpt?.raw ?? '',
+        updatedAt: Date.now(),
+        lastSyncedAt: Date.now(),
+        syncStatus: 'saved',
+        pendingAction: undefined,
+        remoteVersion: version,
+        lastSyncError: undefined,
+      }
+      await saveDraftRecord(merged, false)
+      replaceInList(merged)
+      return merged
+    } catch {
+      // 离线或接口异常时保持本地内容，不打断打开流程。
+      return draft
+    }
   }
 
   /** 从 Markdown 导入一篇草稿：直接落库，且不打断当前正在编辑的内容。 */

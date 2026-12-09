@@ -69,7 +69,10 @@ export interface DraftSnapshot {
 
 export type ShortcutAction =
   | 'heading1' | 'heading2' | 'heading3' | 'heading4' | 'heading5' | 'heading6'
-  | 'bold' | 'italic' | 'image' | 'bulletList' | 'orderedList' | 'taskList' | 'quote' | 'codeBlock'
+  | 'bold' | 'italic' | 'underline' | 'strike' | 'highlight' | 'inlineCode' | 'link'
+  | 'bulletList' | 'orderedList' | 'taskList' | 'quote' | 'codeBlock' | 'horizontalRule'
+  | 'alignLeft' | 'alignCenter' | 'alignRight' | 'clear'
+  | 'image' | 'attachment' | 'audio' | 'video' | 'gallery' | 'embed' | 'table'
   | 'save' | 'search' | 'undo' | 'redo'
 
 export type ShortcutMap = Record<ShortcutAction, string>

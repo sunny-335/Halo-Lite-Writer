@@ -3,7 +3,7 @@
     <header class="flex h-16 shrink-0 items-center justify-between border-b border-zinc-100 px-4 md:px-8">
       <div>
         <h1 class="text-base font-semibold">瞬间</h1>
-        <p class="mt-0.5 text-[11px] text-zinc-400">记录此刻的想法，同步到 Halo 瞬间</p>
+        <p class="mt-0.5 text-[11px] text-zinc-400">记录此刻的想法</p>
       </div>
       <button type="button" class="icon-button" aria-label="刷新" @click="reload"><RefreshCw :size="17" :class="{ 'animate-spin': loading }" /></button>
     </header>

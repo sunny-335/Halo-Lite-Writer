@@ -8,17 +8,25 @@ RUN npm ci
 COPY . .
 RUN npm run test && npm run build
 
-FROM node:24-alpine
+FROM node:24-alpine AS runtime
 WORKDIR /app
 
 ENV NODE_ENV=production \
     PORT=80 \
     DATA_DIR=/app/data
 
+# 运行时只需要 node 本身，移除用不到的 npm / npx / yarn / corepack，可省下数十 MB。
+RUN rm -rf /usr/local/lib/node_modules/npm \
+           /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm \
+           /usr/local/bin/npx \
+           /usr/local/bin/corepack \
+           /opt/yarn* \
+    && mkdir -p /app/data
+
 COPY --from=build /app/dist ./dist
 COPY server ./server
 
-RUN mkdir -p /app/data
 VOLUME ["/app/data"]
 
 EXPOSE 80

@@ -3,7 +3,6 @@
     <header class="flex h-16 shrink-0 items-center justify-between border-b border-zinc-200/70 bg-white px-4 md:px-8">
       <div>
         <h1 class="text-lg font-semibold tracking-tight">附件库</h1>
-        <p class="mt-0.5 text-[11px] text-zinc-400">管理 Halo 图片与文件，支持本地、S3 和 OSS 存储策略</p>
       </div>
       <Images :size="21" class="text-zinc-400" />
     </header>

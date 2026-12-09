@@ -94,8 +94,8 @@ const images = computed(() => (props.node.attrs.images ?? []) as GalleryImage[])
 const groupSize = computed(() => Math.min(10, Math.max(1, Number(props.node.attrs.groupSize) || 3)))
 const layout = computed(() => String(props.node.attrs.layout || 'auto'))
 const gap = computed(() => {
-  const value = Number(props.node.attrs.gap ?? 0)
-  return Number.isNaN(value) || value < 0 ? 0 : value
+  const value = Number(props.node.attrs.gap ?? 8)
+  return Number.isNaN(value) || value < 0 ? 8 : value
 })
 
 interface GalleryRowItem {
