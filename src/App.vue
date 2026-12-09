@@ -134,6 +134,8 @@ async function newDraft() {
 
 async function retryPendingSync() {
   await draftsStore.retryFailed()
+  // 网络恢复后重新检测瞬间插件，避免启动时离线导致菜单一直缺失。
+  void momentsStore.detect(true)
 }
 
 /**

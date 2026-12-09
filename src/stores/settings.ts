@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { HaloSettings, ShortcutMap } from '../types'
+import type { HaloSettings, LoadMode, ShortcutMap } from '../types'
 import { normalizeSiteUrl } from '../lib/utils'
 import { DEFAULT_SHORTCUTS } from '../lib/shortcuts'
 import { DEFAULT_EXPORT_NAME_FIELDS, EXPORT_NAME_FIELDS, type ExportNameField } from '../lib/markdown'
@@ -27,12 +27,14 @@ const defaults: HaloSettings = {
   token: '',
   storagePolicy: '',
   shortcuts: { ...DEFAULT_SHORTCUTS },
+  loadMode: 'click',
 }
 
 interface PersistedSettings {
   siteUrl: string
   storagePolicy: string
   shortcuts: ShortcutMap
+  loadMode: LoadMode
 }
 
 function loadSettings(): HaloSettings {
@@ -51,12 +53,14 @@ function loadSettings(): HaloSettings {
       storagePolicy: typeof parsed.storagePolicy === 'string' ? parsed.storagePolicy : '',
       token: '',
       shortcuts: { ...DEFAULT_SHORTCUTS, ...parsed.shortcuts },
+      loadMode: parsed.loadMode === 'scroll' ? 'scroll' : 'click',
     }
     if (hasLegacySecret) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         siteUrl: migrated.siteUrl,
         storagePolicy: migrated.storagePolicy,
         shortcuts: migrated.shortcuts,
+        loadMode: migrated.loadMode,
       }))
     }
     return migrated
@@ -70,6 +74,7 @@ function persist(config: HaloSettings): void {
     siteUrl: config.siteUrl,
     storagePolicy: config.storagePolicy,
     shortcuts: config.shortcuts,
+    loadMode: config.loadMode,
   }
   localStorage.setItem(STORAGE_KEY, JSON.stringify(payload))
 }
@@ -97,6 +102,7 @@ export const useSettingsStore = defineStore('settings', () => {
       siteUrl: normalizeSiteUrl(candidate.siteUrl),
       token: candidate.token.trim(),
       shortcuts: { ...candidate.shortcuts },
+      loadMode: candidate.loadMode === 'scroll' ? 'scroll' : 'click',
     }
     if (!normalized.siteUrl) throw new Error('请输入 Halo 站点地址')
     const url = new URL(normalized.siteUrl)

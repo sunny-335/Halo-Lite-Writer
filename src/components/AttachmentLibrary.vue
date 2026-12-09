@@ -83,9 +83,11 @@
             </div>
           </article>
         </div>
-        <button v-if="hasNext" type="button" class="mx-auto mt-6 flex h-10 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-5 text-xs text-zinc-600 disabled:opacity-40" :disabled="loadingMore" @click="loadMore">
+        <div ref="scrollSentinel" aria-hidden="true" class="h-px w-full"></div>
+        <button v-if="hasNext && settings.config.loadMode === 'click'" type="button" class="mx-auto mt-6 flex h-10 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-5 text-xs text-zinc-600 disabled:opacity-40" :disabled="loadingMore" @click="loadMore">
           <van-loading v-if="loadingMore" size="14" /> {{ loadingMore ? '加载中…' : '加载更多' }}
         </button>
+        <p v-else-if="hasNext && loadingMore" class="mt-6 text-center text-[11px] text-zinc-400">加载中…</p>
       </template>
     </div>
 
@@ -125,6 +127,7 @@ import { deleteAttachment, fetchAttachments } from '../lib/halo'
 import { uploadAttachment } from '../lib/uploader'
 import { copyText, normalizeSiteUrl } from '../lib/utils'
 import { useSettingsStore } from '../stores/settings'
+import { useInfiniteScroll } from '../lib/infiniteScroll'
 
 interface AttachmentCard {
   raw: HaloAttachment
@@ -335,6 +338,16 @@ async function loadMore(): Promise<void> {
     if (current === queryId) loadingMore.value = false
   }
 }
+
+const scrollSentinel = ref<HTMLElement | null>(null)
+
+useInfiniteScroll(
+  scrollSentinel,
+  () => settings.config.loadMode === 'scroll',
+  () => hasNext.value && !loading.value && !loadingMore.value,
+  () => loadMore(),
+  () => attachments.value.length,
+)
 
 function openUpload(): void {
   if (!settings.isConfigured) {

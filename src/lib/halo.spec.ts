@@ -9,6 +9,7 @@ const settings: HaloSettings = {
   token: 'pat_test',
   storagePolicy: '',
   shortcuts: { ...DEFAULT_SHORTCUTS },
+  loadMode: 'click',
 }
 
 function jsonResponse(body: unknown, status = 200): Response {

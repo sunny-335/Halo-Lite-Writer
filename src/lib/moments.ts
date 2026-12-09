@@ -36,21 +36,21 @@ export interface ListedMoment {
 
 /**
  * 检测当前站点是否安装并启用了「瞬间」。
- * 优先看插件清单（能区分“已安装但未启用”），清单不可读时退化为探测瞬间接口。
+ * 先直接探测瞬间控制台接口：能访问就说明插件已启用且当前账号有权限，最可靠。
+ * 接口不可用时再读插件清单，用于区分「已安装但未启用」，避免误报。
  */
 export async function detectMomentsSupport(settings: HaloSettings): Promise<boolean> {
   try {
-    const result = await haloRequest<HaloListResult<{
-      metadata: { name: string }
-      spec?: { enabled?: boolean }
-    }>>('/apis/plugin.halo.run/v1alpha1/plugins?page=1&size=200', settings)
-    const plugin = result.items?.find((item) => item.metadata.name === 'plugin-moments')
-    return Boolean(plugin && plugin.spec?.enabled !== false)
+    await haloRequest(`${MOMENTS_API}/moments?page=1&size=1`, settings)
+    return true
   } catch {
-    // 插件清单需要更高权限，普通角色可能读不到，此时直接探测瞬间接口。
     try {
-      await haloRequest(`${MOMENTS_API}/moments?page=1&size=1`, settings)
-      return true
+      const result = await haloRequest<HaloListResult<{
+        metadata: { name: string }
+        spec?: { enabled?: boolean }
+      }>>('/apis/plugin.halo.run/v1alpha1/plugins?page=1&size=200', settings)
+      const plugin = result.items?.find((item) => item.metadata.name === 'plugin-moments')
+      return Boolean(plugin && plugin.spec?.enabled !== false)
     } catch {
       return false
     }

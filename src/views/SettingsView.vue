@@ -83,6 +83,27 @@
           </div>
         </section>
 
+        <section class="settings-card">
+          <div class="mb-5 flex items-start gap-3">
+            <span class="settings-icon"><ArrowDownToLine :size="19" /></span>
+            <div><h2 class="text-sm font-semibold">加载方式</h2><p class="mt-1 text-xs leading-5 text-zinc-400">全局设置，评论、瞬间与附件列表统一使用；默认点击「加载更多」。</p></div>
+          </div>
+          <div class="grid gap-2 sm:grid-cols-2">
+            <button
+              v-for="option in loadModeOptions"
+              :key="option.value"
+              type="button"
+              class="theme-option"
+              :class="{ 'theme-option-active': settings.config.loadMode === option.value }"
+              @click="settings.update({ loadMode: option.value })"
+            >
+              <component :is="option.icon" :size="16" />
+              <span class="flex-1 text-left">{{ option.label }}<span class="ml-1.5 text-[10px] text-zinc-400">{{ option.hint }}</span></span>
+              <Check v-if="settings.config.loadMode === option.value" :size="15" />
+            </button>
+          </div>
+        </section>
+
         <!-- 编辑器快捷键只在桌面端有意义（移动端没有物理键盘），小屏隐藏 -->
         <section class="settings-card hidden md:block">
           <div class="mb-5 flex items-start gap-3">
@@ -118,8 +139,8 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast } from 'vant'
-import { Check, Database, HardDrive, KeyRound, Keyboard, Monitor, Moon, Network, PlugZap, RefreshCw, RotateCcw, ShieldCheck, Sun, SunMoon } from 'lucide-vue-next'
-import type { HaloStoragePolicy, ShortcutAction } from '../types'
+import { ArrowDownToLine, Check, ChevronsDown, Database, HardDrive, KeyRound, Keyboard, Monitor, Moon, MousePointerClick, Network, PlugZap, RefreshCw, RotateCcw, ShieldCheck, Sun, SunMoon } from 'lucide-vue-next'
+import type { HaloStoragePolicy, LoadMode, ShortcutAction } from '../types'
 import { fetchStoragePolicies, testConnection } from '../lib/halo'
 import { DEFAULT_SHORTCUTS, SHORTCUT_DEFINITIONS, shortcutFromEvent } from '../lib/shortcuts'
 import { useAuthStore } from '../stores/auth'
@@ -136,6 +157,11 @@ const themeOptions: { value: ThemeMode; label: string; icon: unknown }[] = [
   { value: 'light', label: '浅色模式', icon: Sun },
   { value: 'dark', label: '暗色模式', icon: Moon },
   { value: 'auto', label: '跟随时间（19:00–07:00）', icon: SunMoon },
+]
+
+const loadModeOptions: { value: LoadMode; label: string; hint: string; icon: unknown }[] = [
+  { value: 'click', label: '点击加载', hint: '默认', icon: MousePointerClick },
+  { value: 'scroll', label: '下滑加载', hint: '自动加载', icon: ChevronsDown },
 ]
 const testing = ref(false)
 const policiesLoading = ref(false)

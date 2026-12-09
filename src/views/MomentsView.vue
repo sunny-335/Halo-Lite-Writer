@@ -111,9 +111,11 @@
                 </div>
               </div>
             </article>
-            <div v-if="hasNext" class="flex justify-center pb-4">
+            <div ref="scrollSentinel" aria-hidden="true" class="h-px w-full"></div>
+            <div v-if="hasNext && settings.config.loadMode === 'click'" class="flex justify-center pb-4">
               <button type="button" class="moment-tool" :disabled="loadingMore" @click="loadMore">{{ loadingMore ? '加载中…' : '加载更多' }}</button>
             </div>
+            <p v-else-if="loadingMore" class="pb-4 text-center text-[11px] text-zinc-400">加载中…</p>
           </section>
         </template>
       </div>
@@ -230,6 +232,7 @@ import { createMoment, deleteMoment, fetchMoments, updateMoment, type ListedMome
 import { useSettingsStore } from '../stores/settings'
 import { useAuthStore } from '../stores/auth'
 import { useMomentsStore } from '../stores/moments'
+import { useInfiniteScroll } from '../lib/infiniteScroll'
 
 // 附件库只在打开选图时才会用到，异步加载避免拖慢瞬间页首屏。
 const AttachmentLibrary = defineAsyncComponent(() => import('../components/AttachmentLibrary.vue'))
@@ -572,6 +575,16 @@ async function loadMore(): Promise<void> {
     loadingMore.value = false
   }
 }
+
+const scrollSentinel = ref<HTMLElement | null>(null)
+
+useInfiniteScroll(
+  scrollSentinel,
+  () => settings.config.loadMode === 'scroll',
+  () => hasNext.value && !loading.value && !loadingMore.value,
+  () => loadMore(),
+  () => items.value.length,
+)
 
 function onDocumentClick(): void {
   if (openMenu.value) openMenu.value = ''

@@ -119,11 +119,13 @@
           </div>
         </article>
 
+        <div ref="scrollSentinel" aria-hidden="true" class="h-px w-full"></div>
         <div class="pt-1 text-center">
-          <button v-if="hasNext" type="button" class="h-9 rounded-lg border border-zinc-200 bg-white px-4 text-xs text-zinc-600 transition hover:bg-zinc-50" :disabled="loadingMore" @click="loadMore">
+          <button v-if="hasNext && settings.config.loadMode === 'click'" type="button" class="h-9 rounded-lg border border-zinc-200 bg-white px-4 text-xs text-zinc-600 transition hover:bg-zinc-50" :disabled="loadingMore" @click="loadMore">
             {{ loadingMore ? '加载中…' : '加载更多' }}
           </button>
-          <p v-else-if="items.length" class="text-[11px] text-zinc-300">没有更多了</p>
+          <p v-else-if="loadingMore" class="text-[11px] text-zinc-400">加载中…</p>
+          <p v-else-if="!hasNext && items.length" class="text-[11px] text-zinc-300">没有更多了</p>
         </div>
       </div>
     </div>
@@ -240,6 +242,7 @@ import { deleteComment, deleteReply, fetchCommentReplies, fetchComments, normali
 import type { CommentSpec, CommentView } from '../lib/comments'
 import { useSettingsStore } from '../stores/settings'
 import { formatDate } from '../lib/utils'
+import { useInfiniteScroll } from '../lib/infiniteScroll'
 
 type FilterValue = 'all' | 'pending' | 'approved'
 
@@ -378,6 +381,16 @@ function loadMore(): void {
   if (!hasNext.value || loadingMore.value) return
   void load(false)
 }
+
+const scrollSentinel = ref<HTMLElement | null>(null)
+
+useInfiniteScroll(
+  scrollSentinel,
+  () => settings.config.loadMode === 'scroll',
+  () => hasNext.value && !loading.value && !loadingMore.value,
+  () => load(false),
+  () => items.value.length,
+)
 
 watch(keyword, () => {
   window.clearTimeout(keywordTimer)

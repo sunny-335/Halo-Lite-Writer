@@ -77,11 +77,15 @@ export type ShortcutAction =
 
 export type ShortcutMap = Record<ShortcutAction, string>
 
+/** 列表加载方式：点击「加载更多」或下滑自动加载，全局生效。 */
+export type LoadMode = 'click' | 'scroll'
+
 export interface HaloSettings {
   siteUrl: string
   token: string
   storagePolicy: string
   shortcuts: ShortcutMap
+  loadMode: LoadMode
 }
 
 export interface HaloMetadata {
