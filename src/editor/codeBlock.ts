@@ -1,3 +1,4 @@
+import { mergeAttributes } from '@tiptap/core'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
 import { common, createLowlight } from 'lowlight'
 
@@ -43,7 +44,24 @@ export const CODE_LANGUAGES: CodeLanguageOption[] = [
   { value: 'yaml', label: 'YAML' },
 ]
 
-export const CodeBlock = CodeBlockLowlight.configure({
+/** 语言类名同时写到 pre 与 code，兼容 Halo 主题里的 highlight.js / Prism。 */
+const CodeBlockBase = CodeBlockLowlight.extend({
+  renderHTML({ node, HTMLAttributes }) {
+    const languageClass = node.attrs.language ? `language-${node.attrs.language}` : null
+    const preAttributes = mergeAttributes(
+      this.options.HTMLAttributes,
+      HTMLAttributes,
+      languageClass ? { class: languageClass } : {},
+    )
+    return [
+      'pre',
+      preAttributes,
+      ['code', languageClass ? { class: languageClass } : {}, 0],
+    ]
+  },
+})
+
+export const CodeBlock = CodeBlockBase.configure({
   lowlight,
   defaultLanguage: null,
   languageClassPrefix: 'language-',

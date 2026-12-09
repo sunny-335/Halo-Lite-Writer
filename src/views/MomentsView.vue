@@ -36,7 +36,7 @@
               <button type="button" class="moment-tool" @click="openTimePicker"><CalendarClock :size="15" /> {{ releaseLabel }}</button>
               <button
                 type="button"
-                class="moment-tool flex items-center justify-center"
+                class="moment-tool w-9 items-center justify-center px-0 md:w-8"
                 :class="visible === 'PRIVATE' ? 'text-red-500' : 'text-emerald-600'"
                 :aria-pressed="visible === 'PRIVATE'"
                 :title="visible === 'PRIVATE' ? '私有访问' : '公开访问'"
