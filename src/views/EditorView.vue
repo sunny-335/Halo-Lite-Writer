@@ -142,6 +142,7 @@ import TableInsertControls from '../components/TableInsertControls.vue'
 import EditorOutline, { type OutlineItem } from '../components/EditorOutline.vue'
 import SearchReplacePanel from '../components/SearchReplacePanel.vue'
 import { SearchReplace } from '../editor/searchReplace'
+import { PasteImageUpload } from '../editor/pasteImageUpload'
 import { ImageBlock } from '../editor/ImageBlock'
 import { CodeBlock } from '../editor/codeBlock'
 import { AudioBlock, EmbedBlock, GalleryBlock, VideoBlock, measureAspectRatio } from '../editor/MediaBlocks'
@@ -422,6 +423,7 @@ const editor = useEditor({
     GalleryBlock,
     EmbedBlock,
     SearchReplace,
+    PasteImageUpload,
   ],
   editorProps: {
     attributes: { 'aria-label': '文章正文', spellcheck: 'true' },

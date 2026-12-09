@@ -30,7 +30,7 @@
 
 # 视频
 
-<video src="https://media.w3.org/2010/05/sintel/trailer.mp4" preload="metadata" playsinline="true" controls="true" style="display: block; width: 50%; max-width: 100%; margin: 0px auto; border-radius: 12px;"></video>
+<video src="https://vjs.zencdn.net/v/oceans.mp4" preload="metadata" playsinline="true" controls="true" style="display: block; width: 50%; max-width: 100%; margin: 0px auto; border-radius: 12px;"></video>
 
 # 图片集
 
@@ -48,7 +48,7 @@
 
 # 音频
 
-<audio src="https://interactive-examples.mdn.mozilla.net/media/cc0-audio/t-rex-roar.mp3" controls="true" preload="metadata" style="display: block; width: 100%; max-width: 100%; margin: 0px auto;"></audio>
+<audio src="https://www.cambridgeenglish.org/images/153149-movers-sample-listening-test-vol2.mp3" controls="true" preload="metadata" style="display: block; width: 100%; max-width: 100%; margin: 0px auto;"></audio>
 
 # 表格
 

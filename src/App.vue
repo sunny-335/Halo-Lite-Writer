@@ -84,7 +84,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog } from 'vant'
-import { Files, House, Images, PenLine, Plus, Settings, Zap } from 'lucide-vue-next'
+import { Files, House, Images, MessageSquare, PenLine, Plus, Settings, Zap } from 'lucide-vue-next'
 import PatDialog from './components/PatDialog.vue'
 import { useAuthStore } from './stores/auth'
 import { useDraftStore } from './stores/drafts'
@@ -102,6 +102,7 @@ interface NavItem {
 const baseNavigation: NavItem[] = [
   { name: 'home', label: '首页', icon: House },
   { name: 'drafts', label: '文章', icon: Files },
+  { name: 'comments', label: '评论', icon: MessageSquare },
   { name: 'attachments', label: '附件库', icon: Images },
   { name: 'settings', label: '设置', icon: Settings },
 ]

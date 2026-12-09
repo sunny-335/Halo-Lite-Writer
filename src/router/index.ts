@@ -10,6 +10,7 @@ const AttachmentsView = () => import('../views/AttachmentsView.vue')
 const DraftsView = () => import('../views/DraftsView.vue')
 const TaxonomyView = () => import('../views/TaxonomyView.vue')
 const MomentsView = () => import('../views/MomentsView.vue')
+const CommentsView = () => import('../views/CommentsView.vue')
 const SettingsView = () => import('../views/SettingsView.vue')
 
 const router = createRouter({
@@ -58,6 +59,12 @@ const router = createRouter({
       meta: { title: '瞬间' },
     },
     {
+      path: '/comments',
+      name: 'comments',
+      component: CommentsView,
+      meta: { title: '评论' },
+    },
+    {
       path: '/settings',
       name: 'settings',
       component: SettingsView,
@@ -68,7 +75,7 @@ const router = createRouter({
   ],
 })
 
-const PREFETCH_QUEUE = [DraftsView, MomentsView, AttachmentsView, TaxonomyView, SettingsView, EditorView]
+const PREFETCH_QUEUE = [DraftsView, MomentsView, CommentsView, AttachmentsView, TaxonomyView, SettingsView, EditorView]
 let prefetching = false
 
 /** 登录后按空闲时间逐个预取页面 chunk，只在第一次导航后执行一次。 */
