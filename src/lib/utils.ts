@@ -78,6 +78,14 @@ export async function generatePostSlug(
   return haloSlugify(title, { trim: true }) || slugify(title, fallback)
 }
 
+/** 把中文名称转成拼音别名，例如「感悟」→ gan-wu、「杂记」→ za-ji。 */
+export async function pinyinSlug(name: string, fallback: string): Promise<string> {
+  const trimmed = name.trim()
+  if (!trimmed) return ''
+  const { slugify: haloSlugify } = await import('transliteration')
+  return haloSlugify(trimmed, { trim: true, lowercase: true, separator: '-' }) || slugify(trimmed, fallback)
+}
+
 export function formatDate(timestamp?: number | string): string {
   if (!timestamp) return '刚刚'
   const date = new Date(timestamp)

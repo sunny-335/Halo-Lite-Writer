@@ -98,8 +98,8 @@ input.outline-none:focus-visible {
   min-height: 100%;
   outline: none;
   color: #27272a;
-  font-size: 17px;
-  line-height: 1.85;
+  font-size: 16px;
+  line-height: 1.8;
   word-break: break-word;
 }
 
@@ -228,6 +228,55 @@ input.outline-none:focus-visible {
   font-size: 0.86em;
 }
 
+/* 代码块语法高亮（lowlight / highlight.js token 配色，浅色主题） */
+.writer-editor .ProseMirror pre .hljs-comment,
+.writer-editor .ProseMirror pre .hljs-quote {
+  color: #7f8c9b;
+  font-style: italic;
+}
+.writer-editor .ProseMirror pre .hljs-keyword,
+.writer-editor .ProseMirror pre .hljs-selector-tag,
+.writer-editor .ProseMirror pre .hljs-literal,
+.writer-editor .ProseMirror pre .hljs-doctag,
+.writer-editor .ProseMirror pre .hljs-meta .hljs-keyword {
+  color: #c792ea;
+}
+.writer-editor .ProseMirror pre .hljs-string,
+.writer-editor .ProseMirror pre .hljs-regexp,
+.writer-editor .ProseMirror pre .hljs-addition,
+.writer-editor .ProseMirror pre .hljs-attribute,
+.writer-editor .ProseMirror pre .hljs-meta .hljs-string {
+  color: #a5d6a7;
+}
+.writer-editor .ProseMirror pre .hljs-number,
+.writer-editor .ProseMirror pre .hljs-symbol,
+.writer-editor .ProseMirror pre .hljs-bullet,
+.writer-editor .ProseMirror pre .hljs-variable,
+.writer-editor .ProseMirror pre .hljs-template-variable {
+  color: #f0b37e;
+}
+.writer-editor .ProseMirror pre .hljs-title,
+.writer-editor .ProseMirror pre .hljs-name,
+.writer-editor .ProseMirror pre .hljs-section,
+.writer-editor .ProseMirror pre .hljs-selector-id,
+.writer-editor .ProseMirror pre .hljs-selector-class {
+  color: #82aaff;
+}
+.writer-editor .ProseMirror pre .hljs-built_in,
+.writer-editor .ProseMirror pre .hljs-type,
+.writer-editor .ProseMirror pre .hljs-class .hljs-title {
+  color: #ffcb6b;
+}
+.writer-editor .ProseMirror pre .hljs-deletion {
+  color: #ff8a80;
+}
+.writer-editor .ProseMirror pre .hljs-emphasis {
+  font-style: italic;
+}
+.writer-editor .ProseMirror pre .hljs-strong {
+  font-weight: 700;
+}
+
 .writer-editor .ProseMirror mark {
   padding: 0.1em 0.15em;
   border-radius: 3px;
@@ -251,7 +300,7 @@ input.outline-none:focus-visible {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  height: 1.85em;
+  height: 1.8em;
   margin: 0;
   user-select: none;
 }

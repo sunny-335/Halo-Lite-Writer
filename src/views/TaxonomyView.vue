@@ -106,7 +106,7 @@ import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
 import { Check, FolderTree, Pencil, Plus, RefreshCw, Tag, Trash2 } from 'lucide-vue-next'
 import type { HaloTaxonomy } from '../types'
 import { createTaxonomy, deleteTaxonomy, fetchTaxonomies, updateTaxonomy, type TaxonomyKind } from '../lib/halo'
-import { slugify } from '../lib/utils'
+import { pinyinSlug } from '../lib/utils'
 import { useSettingsStore } from '../stores/settings'
 
 const router = useRouter()
@@ -176,9 +176,9 @@ async function load(): Promise<void> {
   }
 }
 
-function syncSlug(): void {
+async function syncSlug(): Promise<void> {
   if (slugTouched.value) return
-  form.slug = slugify(form.displayName, `${tab.value}-${Date.now()}`)
+  form.slug = await pinyinSlug(form.displayName, `${tab.value}-${Date.now()}`)
 }
 
 function openEditor(item?: HaloTaxonomy): void {

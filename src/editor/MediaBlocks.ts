@@ -195,6 +195,27 @@ export interface GalleryImage {
   aspectRatio?: number
 }
 
+/** 读取图片原始宽高比（宽 / 高），失败或超时回退为 1，避免图片集排布错乱。 */
+export function measureAspectRatio(url: string): Promise<number> {
+  return new Promise((resolve) => {
+    if (!url) {
+      resolve(1)
+      return
+    }
+    const image = new Image()
+    let settled = false
+    const finish = (value: number): void => {
+      if (settled) return
+      settled = true
+      resolve(Number.isFinite(value) && value > 0 ? Math.round(value * 1000) / 1000 : 1)
+    }
+    image.onload = () => finish(image.naturalHeight ? image.naturalWidth / image.naturalHeight : 1)
+    image.onerror = () => finish(1)
+    window.setTimeout(() => finish(1), 8000)
+    image.src = url
+  })
+}
+
 export interface GalleryBlockStorage {
   openLibrary: (position: number) => void
 }
@@ -229,10 +250,10 @@ export const GalleryBlock = Node.create<Record<string, never>, GalleryBlockStora
         parseHTML: (element: HTMLElement) => element.getAttribute('data-layout') || 'auto',
       },
       gap: {
-        default: 8,
+        default: 0,
         parseHTML: (element: HTMLElement) => {
           const gap = Number(element.getAttribute('data-gap'))
-          return Number.isNaN(gap) || gap < 0 ? 8 : gap
+          return Number.isNaN(gap) || gap < 0 ? 0 : gap
         },
       },
     }
@@ -245,10 +266,10 @@ export const GalleryBlock = Node.create<Record<string, never>, GalleryBlockStora
 
   renderHTML({ node }) {
     const images = (node.attrs.images ?? []) as GalleryImage[]
-    if (!images.length) return ['div', { 'data-type': 'gallery', 'data-group-size': '3', 'data-layout': 'auto', 'data-gap': '8' }]
+    if (!images.length) return ['div', { 'data-type': 'gallery', 'data-group-size': '3', 'data-layout': 'auto', 'data-gap': '0' }]
     const groupSize = Number(node.attrs.groupSize) || 3
     const layout = String(node.attrs.layout || 'auto')
-    const gap = Number(node.attrs.gap ?? 8)
+    const gap = Number(node.attrs.gap ?? 0)
     const groups = images.reduce<GalleryImage[][]>((result, image, index) => {
       const groupIndex = Math.floor(index / groupSize)
       result[groupIndex] = result[groupIndex] || []
@@ -263,28 +284,32 @@ export const GalleryBlock = Node.create<Record<string, never>, GalleryBlockStora
         'data-layout': layout,
         'data-gap': String(gap),
       },
-      [
+      ...groups.map((group, groupIndex) => [
         'div',
-        { style: `display: grid; gap: ${gap}px;` },
-        ...groups.map((group) => [
-          'div',
-          { 'data-type': 'gallery-group', style: `display: flex; flex-direction: row; justify-content: center; gap: ${gap}px;` },
-          // 图片集不是九宫格：默认「自适应」按图片原始比例排布，仅在选择「等比矩形」时才强制正方形。
-          ...group.map((image) => [
+        {
+          'data-type': 'gallery-group',
+          // 与 Halo 原生图片集一致：每行等高、填满整行、默认无缝。
+          style: `display: flex; flex-direction: row; gap: ${gap}px; margin-top: ${groupIndex ? gap : 0}px;`,
+        },
+        ...group.map((image) => {
+          const ratio = layout === 'square' ? 1 : (Number(image.aspectRatio) || 1)
+          return [
             'div',
             {
-              style: `flex: ${layout === 'square' ? '1' : String(image.aspectRatio || 1)} 1 0%;${layout === 'square' ? 'aspect-ratio: 1/1;' : ''}`,
+              // 宽度按原始宽高比分配，图片自适应高度，整行自然等高，不裁切。
+              style: `flex: ${ratio} 1 0%; min-width: 0;${layout === 'square' ? ' aspect-ratio: 1/1;' : ''}`,
               'data-aspect-ratio': String(image.aspectRatio || 1),
             },
             ['img', {
               src: image.src,
               alt: image.alt ?? '',
               'data-type': 'gallery-image',
-              style: 'width: 100%; height: 100%; margin: 0; object-fit: cover;',
+              loading: 'lazy',
+              style: 'display: block; width: 100%; height: auto; margin: 0; object-fit: cover;',
             }],
-          ]),
-        ]),
-      ],
+          ]
+        }),
+      ]),
     ]
   },
 

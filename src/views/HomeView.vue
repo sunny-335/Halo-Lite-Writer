@@ -6,8 +6,7 @@
         <p class="mt-0.5 text-[11px] text-zinc-400">{{ today }}</p>
       </div>
       <div class="flex items-center gap-2">
-        <button type="button" class="icon-button md:hidden" aria-label="新建文章" @click="newDraft"><Plus :size="20" /></button>
-        <button type="button" class="hidden h-10 items-center gap-2 rounded-xl bg-zinc-900 px-4 text-xs font-medium text-white shadow-sm transition hover:bg-zinc-700 md:flex" @click="newDraft">
+        <button type="button" class="flex h-10 items-center gap-2 rounded-xl bg-zinc-900 px-4 text-xs font-medium text-white shadow-sm transition hover:bg-zinc-700" @click="newDraft">
           <Plus :size="16" /> 新建文章
         </button>
       </div>
@@ -31,9 +30,6 @@
           <div class="mt-5 flex flex-wrap items-center gap-2">
             <button v-if="recent" type="button" class="h-11 rounded-xl bg-zinc-900 px-5 text-xs font-medium text-white transition hover:bg-zinc-700" @click="openDraft(recent.id)">
               继续写作
-            </button>
-            <button type="button" class="h-11 rounded-xl px-5 text-xs font-medium transition" :class="recent ? 'border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50' : 'bg-zinc-900 text-white hover:bg-zinc-700'" @click="newDraft">
-              <Plus :size="14" class="mr-1 inline align-[-2px]" /> 新建文章
             </button>
             <button type="button" class="h-11 rounded-xl border border-zinc-200 bg-white px-5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50" @click="router.push({ name: 'drafts', query: { tab: 'remote' } })">
               打开 Halo 文章

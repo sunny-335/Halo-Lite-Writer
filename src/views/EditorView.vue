@@ -18,10 +18,10 @@
 
     <div class="flex min-h-0 flex-1">
       <div ref="scrollContainer" class="min-w-0 flex-1 overflow-y-auto overscroll-contain" @scroll.passive="onScroll">
-        <div class="mx-auto min-h-full w-full max-w-[780px] px-5 pb-6 pt-8 md:px-10 md:pt-12">
+        <div class="mx-auto min-h-full w-full max-w-[900px] px-4 pb-8 pt-6 md:px-8 md:pt-10">
           <input v-if="draft" v-model="draft.title" class="mb-7 w-full border-0 bg-transparent text-[32px] font-semibold leading-tight tracking-[-0.035em] text-zinc-900 outline-none placeholder:text-zinc-300 md:text-[40px]" placeholder="无标题文章" aria-label="文章标题" @input="onDirty" />
           <div class="relative writer-editor" :class="{ 'format-painter-active': toolbarState.formatPainter }">
-            <span v-if="isEmpty" class="pointer-events-none absolute left-0 top-0 text-[17px] leading-[1.85] text-zinc-300">开始书写，输入 / 可插入组件…</span>
+            <span v-if="isEmpty" class="pointer-events-none absolute left-0 top-0 text-[16px] leading-[1.8] text-zinc-300">开始书写，输入 / 可插入组件…</span>
             <EditorContent :editor="editor" class="min-h-[30vh]" />
             <BlockHandle v-if="editor" :editor="editor" />
             <TableInsertControls v-if="editor" :editor="editor" />
@@ -72,6 +72,7 @@
       @color="setColor"
       @highlight-color="setHighlightColor"
       @table-insert="insertTableWithOptions"
+      @code-language="setCodeLanguage"
     />
 
     <input ref="attachmentInput" type="file" multiple class="hidden" @change="onAttachmentFileChange" />
@@ -142,7 +143,8 @@ import EditorOutline, { type OutlineItem } from '../components/EditorOutline.vue
 import SearchReplacePanel from '../components/SearchReplacePanel.vue'
 import { SearchReplace } from '../editor/searchReplace'
 import { ImageBlock } from '../editor/ImageBlock'
-import { AudioBlock, EmbedBlock, GalleryBlock, VideoBlock } from '../editor/MediaBlocks'
+import { CodeBlock } from '../editor/codeBlock'
+import { AudioBlock, EmbedBlock, GalleryBlock, VideoBlock, measureAspectRatio } from '../editor/MediaBlocks'
 import type { GalleryImage } from '../editor/MediaBlocks'
 import { FontSize, LineHeight } from '../editor/typography'
 import type { Draft, EditorCommand, EditorToolbarState, HaloAttachment, HaloTaxonomy, PostSettingsValue } from '../types'
@@ -196,7 +198,7 @@ const libraryTitle = computed(() => ({
 const toolbarState = reactive<EditorToolbarState>({
   heading: 0, bold: false, italic: false, strike: false, underline: false, highlight: false,
   inlineCode: false, link: false, bulletList: false, orderedList: false, taskList: false,
-  quote: false, codeBlock: false, alignLeft: false, alignCenter: false, alignRight: false,
+  quote: false, codeBlock: false, codeLanguage: '', alignLeft: false, alignCenter: false, alignRight: false,
   alignJustify: false, superscript: false, subscript: false, formatPainter: false,
   fontSize: '', color: '', lineHeight: '',
   table: false, canUndo: false, canRedo: false,
@@ -358,6 +360,9 @@ function updateEditorState(instance: Editor): void {
   toolbarState.taskList = instance.isActive('taskList')
   toolbarState.quote = instance.isActive('blockquote')
   toolbarState.codeBlock = instance.isActive('codeBlock')
+  toolbarState.codeLanguage = instance.isActive('codeBlock')
+    ? String(instance.getAttributes('codeBlock').language ?? '')
+    : ''
   toolbarState.alignLeft = instance.isActive({ textAlign: 'left' })
   toolbarState.alignCenter = instance.isActive({ textAlign: 'center' })
   toolbarState.alignRight = instance.isActive({ textAlign: 'right' })
@@ -393,7 +398,7 @@ function updateEditorState(instance: Editor): void {
 const editor = useEditor({
   content: '',
   extensions: [
-    StarterKit.configure({ heading: { levels: [1, 2, 3, 4, 5, 6] } }),
+    StarterKit.configure({ heading: { levels: [1, 2, 3, 4, 5, 6] }, codeBlock: false }),
     TextStyle,
     Color,
     FontSize,
@@ -410,6 +415,7 @@ const editor = useEditor({
     TableHeader,
     TableCell,
     TextAlign.configure({ types: ['heading', 'paragraph'] }),
+    CodeBlock,
     ImageBlock,
     AudioBlock,
     VideoBlock,
@@ -451,7 +457,7 @@ const editor = useEditor({
   onUpdate: ({ editor: instance }) => {
     updateSlash(instance)
     if (!draft.value) return
-    draft.value.html = instance.getHTML()
+    draft.value.html = withHeadingIds(instance.getHTML())
     draft.value.json = instance.getJSON()
     onDirty()
   },
@@ -480,6 +486,25 @@ function scheduleSave(withSnapshot = true): void {
 function onDirty(): void {
   store.markDirty()
   scheduleSave(true)
+}
+
+/**
+ * 给标题补上 id。Halo 的目录（TOC）依赖标题 id 生成锚点，
+ * 缺少 id 时前台目录点不动，必须回到 Halo 编辑器新建标题才会补上。
+ * 使用与 Halo 默认编辑器一致的 encodeURIComponent(标题文字) 编码，重复标题追加序号。
+ */
+function withHeadingIds(html: string): string {
+  const used = new Map<string, number>()
+  return html.replace(/<(h[1-6])([^>]*)>([\s\S]*?)<\/\1>/gi, (match, tag: string, attrs: string, inner: string) => {
+    if (/\sid\s*=/i.test(attrs)) return match
+    const text = inner.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim()
+    if (!text) return match
+    const base = encodeURIComponent(text)
+    const count = used.get(base) ?? 0
+    used.set(base, count + 1)
+    const id = count ? `${base}-${count}` : base
+    return `<${tag} id="${id}"${attrs}>${inner}</${tag}>`
+  })
 }
 
 function loadDraft(record: Draft): void {
@@ -513,16 +538,17 @@ async function openFromRoute(): Promise<void> {
 }
 
 function setHeading(level: number): void {
-  if (!editor.value) return
-  if (level === 0) editor.value.chain().focus().setParagraph().run()
-  else editor.value.chain().focus().setHeading({ level: level as 1 | 2 | 3 | 4 | 5 | 6 }).run()
+  const chain = editorChain()
+  if (!chain) return
+  if (level === 0) chain.setParagraph().run()
+  else chain.setHeading({ level: level as 1 | 2 | 3 | 4 | 5 | 6 }).run()
 }
 
 /**
  * 插入块。`focus` 默认为 true；从附件库弹窗选完素材后必须传 false，
  * 否则会把焦点抢回正文，移动端会立刻弹出系统输入键盘。
  */
-function insertBlock(type: string, attrs: Record<string, unknown> = {}, focus = true): void {
+function insertBlock(type: string, attrs: Record<string, unknown> = {}, focus = !isCoarsePointer()): void {
   const chain = focus ? editor.value?.chain().focus() : editor.value?.chain()
   chain?.insertContent({ type, attrs }).run()
 }
@@ -568,7 +594,8 @@ function applyLink(): void {
     target: linkNewWindow.value ? '_blank' : null,
     rel: linkNewWindow.value ? 'noopener noreferrer' : null,
   }
-  const chain = editor.value.chain().focus()
+  const chain = editorChain()
+  if (!chain) return
   if (toolbarState.link) chain.extendMarkRange('link').setLink(linkAttrs).run()
   else if (selectionEmpty.value) {
     const text = linkText.value.trim()
@@ -582,36 +609,44 @@ function applyLink(): void {
 }
 
 function removeLink(): void {
-  editor.value?.chain().focus().extendMarkRange('link').unsetLink().run()
+  editorChain()?.extendMarkRange('link').unsetLink().run()
   showLinkDialog.value = false
 }
 
 function setFontSize(size: string): void {
-  if (!editor.value) return
-  if (!size) editor.value.chain().focus().unsetFontSize().run()
-  else editor.value.chain().focus().setFontSize(size).run()
+  const chain = editorChain()
+  if (!chain) return
+  if (!size) chain.unsetFontSize().run()
+  else chain.setFontSize(size).run()
 }
 
 function setLineHeight(value: string): void {
-  if (!editor.value) return
-  if (!value) editor.value.chain().focus().unsetLineHeight().run()
-  else editor.value.chain().focus().setLineHeight(value).run()
+  const chain = editorChain()
+  if (!chain) return
+  if (!value) chain.unsetLineHeight().run()
+  else chain.setLineHeight(value).run()
 }
 
 function setColor(value: string): void {
-  if (!editor.value) return
-  if (value) editor.value.chain().focus().setColor(value).run()
-  else editor.value.chain().focus().unsetColor().run()
+  const chain = editorChain()
+  if (!chain) return
+  if (value) chain.setColor(value).run()
+  else chain.unsetColor().run()
 }
 
 function setHighlightColor(color: string): void {
-  if (!editor.value) return
-  if (color) editor.value.chain().focus().setHighlight({ color }).run()
-  else editor.value.chain().focus().unsetHighlight().run()
+  const chain = editorChain()
+  if (!chain) return
+  if (color) chain.setHighlight({ color }).run()
+  else chain.unsetHighlight().run()
 }
 
 function insertTableWithOptions(options: { rows: number; cols: number; header: boolean }): void {
-  editor.value?.chain().focus().insertTable({ rows: options.rows, cols: options.cols, withHeaderRow: options.header }).run()
+  editorChain()?.insertTable({ rows: options.rows, cols: options.cols, withHeaderRow: options.header }).run()
+}
+
+function setCodeLanguage(language: string): void {
+  editorChain()?.updateAttributes('codeBlock', { language: language || null }).run()
 }
 
 function jumpToHeading(pos: number): void {
@@ -657,6 +692,20 @@ function toggleFormatPainter(): void {
   showToast('格式已复制，请选中目标文字')
 }
 
+/** 触屏设备点击工具栏时不主动聚焦正文，避免弹出系统输入法键盘。 */
+function isCoarsePointer(): boolean {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(hover: none) and (pointer: coarse)').matches
+}
+
+/** 桌面端保留 focus（恢复光标位置），触屏设备使用不抢焦点的链式命令。 */
+function editorChain() {
+  const instance = editor.value
+  if (!instance) return null
+  return isCoarsePointer() ? instance.chain() : instance.chain().focus()
+}
+
 function runCommand(command: EditorCommand): void {
   if (command === 'search') {
     showSearch.value = true
@@ -687,7 +736,7 @@ function runCommand(command: EditorCommand): void {
     toggleFormatPainter()
     return
   }
-  const chain = editor.value?.chain().focus()
+  const chain = editorChain()
   if (!chain) return
   switch (command) {
     case 'bold': chain.toggleBold().run(); break
@@ -814,7 +863,7 @@ function isAudioAttachment(attachment: HaloAttachment): boolean {
   return /\.(mp3|wav|ogg|m4a|flac|aac)$/i.test(attachmentName(attachment))
 }
 
-function selectLibraryAttachment(attachment: HaloAttachment, url: string): void {
+async function selectLibraryAttachment(attachment: HaloAttachment, url: string): Promise<void> {
   const alt = attachmentName(attachment)
 
   if (libraryMode.value === 'gallery') {
@@ -822,17 +871,18 @@ function selectLibraryAttachment(attachment: HaloAttachment, url: string): void 
       showFailToast('请选择图片附件')
       return
     }
+    const aspectRatio = await measureAspectRatio(url)
     if (galleryTargetPosition !== null && editor.value) {
       const node = editor.value.state.doc.nodeAt(galleryTargetPosition)
       if (node?.type.name === 'galleryBlock') {
-        const images = [...((node.attrs.images ?? []) as GalleryImage[]), { src: url, alt, aspectRatio: 0 }]
+        const images = [...((node.attrs.images ?? []) as GalleryImage[]), { src: url, alt, aspectRatio }]
         editor.value.chain().setNodeSelection(galleryTargetPosition).updateAttributes('galleryBlock', { images }).run()
         if (!librarySelectedUrls.value.includes(url)) librarySelectedUrls.value = [...librarySelectedUrls.value, url]
         showSuccessToast('已添加到图片集')
         return
       }
     }
-    insertBlock('galleryBlock', { images: [{ src: url, alt, aspectRatio: 0 }] }, false)
+    insertBlock('galleryBlock', { images: [{ src: url, alt, aspectRatio }] }, false)
     galleryTargetPosition = null
     showAttachmentLibrary.value = false
     return
@@ -904,6 +954,7 @@ async function backToArticles(): Promise<void> {
 
 async function saveToHalo(): Promise<void> {
   if (!draft.value) return
+  if (editor.value) draft.value.html = withHeadingIds(editor.value.getHTML())
   window.clearTimeout(saveTimer)
   await store.persistCurrent(false, true, true)
   await store.syncDraft(draft.value.id, false)
@@ -911,6 +962,7 @@ async function saveToHalo(): Promise<void> {
 
 async function publish(): Promise<void> {
   if (!draft.value) return
+  if (editor.value) draft.value.html = withHeadingIds(editor.value.getHTML())
   // 标题留空也能发布，保存时统一补为《无标题文章》。
   if (!draft.value.title.trim()) draft.value.title = '无标题文章'
   // 发布时间在未来 = 定时发布：交给 Halo 自带的定时任务在到点后上线。

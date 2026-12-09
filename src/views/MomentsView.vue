@@ -34,10 +34,18 @@
                 <Images :size="15" /> 图片{{ media.length ? ` ${media.length}/${MAX_IMAGES}` : '' }}
               </button>
               <button type="button" class="moment-tool" @click="openTimePicker"><CalendarClock :size="15" /> {{ releaseLabel }}</button>
-              <select v-model="visible" class="moment-tool" aria-label="可见范围">
-                <option value="PUBLIC">公开</option>
-                <option value="PRIVATE">仅自己可见</option>
-              </select>
+              <button
+                type="button"
+                class="moment-tool flex items-center justify-center"
+                :class="visible === 'PRIVATE' ? 'text-red-500' : 'text-emerald-600'"
+                :aria-pressed="visible === 'PRIVATE'"
+                :title="visible === 'PRIVATE' ? '私有访问' : '公开访问'"
+                :aria-label="visible === 'PRIVATE' ? '当前私有访问，点击切换为公开' : '当前公开访问，点击切换为私有'"
+                @click="visible = visible === 'PRIVATE' ? 'PUBLIC' : 'PRIVATE'"
+              >
+                <EyeOff v-if="visible === 'PRIVATE'" :size="15" />
+                <Eye v-else :size="15" />
+              </button>
               <div class="ml-auto flex items-center gap-2">
                 <button v-if="editing" type="button" class="moment-tool" @click="cancelEdit">取消</button>
                 <button
@@ -203,7 +211,7 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { showConfirmDialog, showFailToast, showImagePreview, showSuccessToast } from 'vant'
-import { CalendarClock, ExternalLink, Heart, Images, MessageCircle, MoreHorizontal, Pencil, RefreshCw, Trash2, X } from 'lucide-vue-next'
+import { CalendarClock, ExternalLink, Eye, EyeOff, Heart, Images, MessageCircle, MoreHorizontal, Pencil, RefreshCw, Trash2, X } from 'lucide-vue-next'
 import type Sortable from 'sortablejs'
 import type { HaloAttachment } from '../types'
 import { createMoment, deleteMoment, fetchMoments, updateMoment, type ListedMoment, type MomentMedia } from '../lib/moments'

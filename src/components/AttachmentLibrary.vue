@@ -34,15 +34,32 @@
           >
             <div class="relative flex aspect-square items-center justify-center overflow-hidden bg-zinc-100">
               <img v-if="card.image && card.thumb" :src="card.thumb" :alt="card.name" loading="lazy" decoding="async" class="h-full w-full object-cover" />
-              <div v-else-if="card.video" class="flex h-full w-full flex-col items-center justify-center bg-zinc-900 text-zinc-300">
-                <Play :size="30" stroke-width="1.4" />
-                <span class="mt-1 text-[10px]">视频</span>
-              </div>
+              <template v-else-if="card.video">
+                <video
+                  :src="`${card.url}#t=0.1`"
+                  class="pointer-events-none h-full w-full object-cover"
+                  muted
+                  playsinline
+                  preload="metadata"
+                />
+                <span class="pointer-events-none absolute inset-0 flex items-center justify-center bg-zinc-900/25">
+                  <Play :size="30" stroke-width="1.4" class="text-white drop-shadow" />
+                </span>
+              </template>
               <div v-else-if="card.audio" class="flex h-full w-full flex-col items-center justify-center bg-zinc-900 text-zinc-300">
                 <Music :size="28" stroke-width="1.4" />
                 <span class="mt-1 text-[10px]">音频</span>
               </div>
               <FileText v-else :size="38" stroke-width="1.3" class="text-zinc-300" />
+              <!-- 选择模式下右上角提供预览入口：点眼睛看大图，点其他区域才是选择 -->
+              <button
+                v-if="selectable && (card.image || card.video || card.audio)"
+                type="button"
+                class="absolute right-2 top-2 z-10 flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-900/70 text-white shadow-sm transition hover:bg-zinc-900"
+                title="预览"
+                aria-label="预览附件"
+                @click.stop="openPreview(card.raw)"
+              ><Eye :size="15" /></button>
               <!-- 已选择：灰色蒙版遮住预览图，底部按钮变为「已选择」，点击无效 -->
               <span v-if="isSelected(card)" class="absolute inset-0 bg-zinc-100/70 backdrop-grayscale" />
               <span

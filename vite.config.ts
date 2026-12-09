@@ -60,6 +60,19 @@ export default defineConfig({
       '/app-api': {
         target: 'http://127.0.0.1:8787',
       },
+      // 本地开发时把 /halo-api 反代到真实 Halo（剥离前缀）。
+      // 通过环境变量 HALO_PROXY_TARGET 指定，例如 https://blog.example.com，
+      // 避免把个人站点地址写进仓库。未设置时不启用该代理。
+      ...(process.env.HALO_PROXY_TARGET
+        ? {
+            '/halo-api': {
+              target: process.env.HALO_PROXY_TARGET,
+              changeOrigin: true,
+              secure: true,
+              rewrite: (path: string) => path.replace(/^\/halo-api/, ''),
+            },
+          }
+        : {}),
     },
   },
 })

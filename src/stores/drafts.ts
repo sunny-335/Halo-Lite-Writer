@@ -142,6 +142,24 @@ export const useDraftStore = defineStore('drafts', () => {
     return draft
   }
 
+  /**
+   * 新账号首次鉴权（域名 + PAT）后自动创建一篇示例本地草稿，
+   * 老账号或已经有草稿的账号不再打扰。
+   */
+  async function ensureFirstRunDraft(): Promise<Draft | null> {
+    const owner = currentAccountOwner()
+    if (!owner) return null
+    const key = `halo-lite-writer-first-draft:${owner}`
+    if (localStorage.getItem(key)) return null
+    localStorage.setItem(key, '1')
+    if (drafts.value.length) return null
+    const [{ default: sample }, { markdownToDraft }] = await Promise.all([
+      import('../assets/sample-post.md?raw'),
+      import('../lib/markdown'),
+    ])
+    return importDraft(markdownToDraft(sample, '测试文章'))
+  }
+
   /** 窗口重新获得焦点时调用：15 秒内合并一次，让其它设备上的改动自动出现。 */
   async function syncFromRemote(): Promise<{ added: number; updated: number }> {
     if (Date.now() - lastPullAt < 15_000) return { added: 0, updated: 0 }
@@ -602,6 +620,7 @@ export const useDraftStore = defineStore('drafts', () => {
     retryFailed,
     importRemotePost,
     importDraft,
+    ensureFirstRunDraft,
     pullRemoteDrafts,
     syncFromRemote,
     syncAll,

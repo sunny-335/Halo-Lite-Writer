@@ -194,6 +194,8 @@ export interface EditorToolbarState {
   taskList: boolean
   quote: boolean
   codeBlock: boolean
+  /** 代码块当前语言（代码块内才有值） */
+  codeLanguage: string
   alignLeft: boolean
   alignCenter: boolean
   alignRight: boolean

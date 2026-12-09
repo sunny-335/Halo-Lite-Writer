@@ -173,6 +173,7 @@ watch(
   async (loggedIn) => {
     if (!loggedIn) return
     await draftsStore.initialize()
+    await draftsStore.ensureFirstRunDraft()
     void momentsStore.detect()
     window.addEventListener('online', retryPendingSync)
     window.addEventListener('focus', refreshFromRemote)

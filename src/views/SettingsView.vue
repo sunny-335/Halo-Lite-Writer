@@ -38,7 +38,7 @@
         <section class="settings-card">
           <div class="mb-5 flex items-start gap-3">
             <span class="settings-icon"><Database :size="19" /></span>
-            <div><h2 class="text-sm font-semibold">附件与对象存储</h2><p class="mt-1 text-xs leading-5 text-zinc-400">自动读取 Halo 已配置的本地、S3、阿里云 OSS 等存储策略。</p></div>
+            <div><h2 class="text-sm font-semibold">存储策略</h2><p class="mt-1 text-xs leading-5 text-zinc-400">读取 Halo 已启用的存储策略，兼容本地存储、S3 协议（腾讯云 COS、七牛、MinIO 等）与阿里云 OSS。</p></div>
           </div>
           <label class="field-label" for="storage-policy">默认上传策略</label>
           <div class="flex gap-2">
@@ -143,7 +143,11 @@ const patVisible = ref(false)
 const storagePolicies = ref<HaloStoragePolicy[]>([])
 
 function policyType(templateName: string): string {
-  if (/aliyun|ali-oss|oss/i.test(templateName)) return '阿里云 OSS'
+  if (/aliyun|ali-oss|\boss\b/i.test(templateName)) return '阿里云 OSS'
+  if (/cos|tencent/i.test(templateName)) return '腾讯云 COS'
+  if (/qiniu/i.test(templateName)) return '七牛云'
+  if (/upyun/i.test(templateName)) return '又拍云'
+  if (/minio/i.test(templateName)) return 'MinIO'
   if (/s3/i.test(templateName)) return 'S3 兼容'
   if (/local/i.test(templateName)) return '本地存储'
   return templateName
