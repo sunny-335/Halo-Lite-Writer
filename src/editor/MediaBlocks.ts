@@ -253,7 +253,9 @@ export const GalleryBlock = Node.create<Record<string, never>, GalleryBlockStora
         default: 0,
         parseHTML: (element: HTMLElement) => {
           const gap = Number(element.getAttribute('data-gap'))
-          return Number.isNaN(gap) || gap < 0 ? 0 : gap
+          if (Number.isNaN(gap) || gap < 0) return 0
+          // 8 是旧版本的默认值，会留下明显缝隙；按新的无缝默认布局迁移。
+          return gap === 8 ? 0 : gap
         },
       },
     }
