@@ -23,14 +23,20 @@ export function mediaFrameStyle(size?: string, align?: string): string {
 }
 
 /**
- * 输出 HTML 时 figure 负责上下间距 + 文本对齐，不写宽度。
- * 1. figure 与内部 img/video 同时写百分比宽度会被嵌套相乘（75% × 75% = 56%），所以宽度只写在媒体元素上；
- * 2. 对齐同时写两处：figure 的 text-align（Halo 保留 figure、但丢弃 img 内联 margin 时仍能居中）
- *    与媒体元素自身的 margin:auto（Halo 丢弃 figure 时仍能居中），两层兜底确保对齐生效。
+ * 输出 HTML 时 figure 负责上下间距与对齐。
+ * Halo 编辑器重新打开文章时会把 figure 规范化成 display:flex 的纵向容器，
+ * 并丢弃 img/video 的内联 margin，只保留 `width` 属性与 figure 的 `align-items`，
+ * 所以对齐必须同时写进 figure 的 align-items（Halo 原生写法），否则会退回左对齐。
  */
 export function mediaFigureStyle(align?: string): string {
   const alignValue = align === 'left' ? 'left' : align === 'right' ? 'right' : 'center'
-  return `margin:1.5em 0;text-align:${alignValue};`
+  const flexAlign = align === 'left' ? 'start' : align === 'right' ? 'end' : 'center'
+  return `display:flex;flex-direction:column;align-items:${flexAlign};margin:1.5em 0;text-align:${alignValue};`
+}
+
+/** Halo 用媒体元素自身的 width 属性记录尺寸（如 width="75%"），这里保持一致。 */
+export function mediaWidthAttr(size?: string): string {
+  return `${mediaWidth(size)}%`
 }
 
 /**
@@ -48,16 +54,29 @@ export function mediaInnerStyle(size?: string, align?: string, extra = ''): stri
   return `display:block;width:${width}%;max-width:100%;margin:${margin};${extra}`
 }
 
-/** 从已有 HTML 中恢复尺寸：优先 data-size，其次读取媒体元素的内联宽度。 */
+const MEDIA_SELECTOR = 'img, video, audio, iframe'
+
+function mediaTarget(element: HTMLElement): HTMLElement | null {
+  return element.matches(MEDIA_SELECTOR) ? element : element.querySelector<HTMLElement>(MEDIA_SELECTOR)
+}
+
+/** 媒体元素所在的 figure：Halo 原生 figure 才会携带 align-items。 */
+function mediaContainer(element: HTMLElement): HTMLElement {
+  if (element.matches(MEDIA_SELECTOR)) return element.closest('figure') ?? element
+  return element
+}
+
+/** 从已有 HTML 中恢复尺寸：优先 data-size，其次 width 属性，最后读取内联宽度。 */
 export function parseMediaSize(element: HTMLElement): string {
   const declared = element.getAttribute('data-size')
   if (declared) return declared
-  const target = element.matches('img, video, audio')
-    ? element
-    : element.querySelector('img, video, audio')
-  const width = target?.getAttribute('style')?.match(/width:\s*(\d+(?:\.\d+)?)%/)
-  if (!width) return 'large'
-  const value = Number(width[1])
+  const target = mediaTarget(element)
+  // Halo 编辑器会把内联 width 规范化为 width="75%" 属性。
+  const attrMatch = target?.getAttribute('width')?.match(/^\s*(\d+(?:\.\d+)?)%\s*$/)
+  const styleMatch = target?.getAttribute('style')?.match(/width:\s*(\d+(?:\.\d+)?)%/)
+  const raw = attrMatch?.[1] ?? styleMatch?.[1]
+  if (!raw) return 'large'
+  const value = Number(raw)
   if (value <= 60) return 'small'
   if (value <= 90) return 'medium'
   return 'large'
@@ -67,12 +86,18 @@ export function parseMediaSize(element: HTMLElement): string {
 export function parseMediaAlign(element: HTMLElement): string {
   const declared = element.getAttribute('data-align')
   if (declared) return declared
-  const target = element.matches('img, video, audio')
-    ? element
-    : element.querySelector('img, video, audio')
+  // Halo 原生写法：figure 用 flex + align-items 表示左/中/右。
+  const containerStyle = mediaContainer(element).getAttribute('style') ?? ''
+  const alignItems = containerStyle.match(/align-items:\s*([^;]+)/)?.[1]?.trim().toLowerCase() ?? ''
+  if (alignItems) {
+    if (alignItems === 'center') return 'center'
+    if (/(start|left)/.test(alignItems)) return 'left'
+    if (/(end|right)/.test(alignItems)) return 'right'
+  }
+  const target = mediaTarget(element)
   const style = target?.getAttribute('style') ?? ''
   const margin = style.match(/margin:\s*([^;]+)/)?.[1]?.trim() ?? ''
-  if (/^0\s+0\s+0\s+auto/.test(margin) || /margin-left:\s*auto/.test(style)) return 'right'
-  if (/^0\s+auto\s+0\s+0/.test(margin) || /margin-right:\s*auto/.test(style)) return 'left'
+  if (/^0(?:px)?\s+0(?:px)?\s+0(?:px)?\s+auto/.test(margin) || /margin-left:\s*auto/.test(style)) return 'right'
+  if (/^0(?:px)?\s+auto\s+0(?:px)?\s+0(?:px)?/.test(margin) || /margin-right:\s*auto/.test(style)) return 'left'
   return 'center'
 }

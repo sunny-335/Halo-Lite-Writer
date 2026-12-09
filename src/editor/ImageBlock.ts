@@ -1,7 +1,7 @@
 import { Node } from '@tiptap/core'
 import { VueNodeViewRenderer } from '@tiptap/vue-3'
 import ImageBlockNode from './ImageBlockNode.vue'
-import { mediaFigureStyle, mediaInnerStyle, parseMediaAlign, parseMediaSize } from './mediaStyles'
+import { mediaFigureStyle, mediaInnerStyle, mediaWidthAttr, parseMediaAlign, parseMediaSize } from './mediaStyles'
 
 export interface ImageBlockStorage {
   openLibrary: (position: number) => void
@@ -30,7 +30,9 @@ export const ImageBlock = Node.create<Record<string, never>, ImageBlockStorage>(
       },
       caption: {
         default: '',
-        parseHTML: (element) => element.querySelector('figcaption')?.textContent ?? '',
+        parseHTML: (element) => element.querySelector('figcaption')?.textContent
+          ?? element.closest('figure')?.querySelector('figcaption')?.textContent
+          ?? '',
       },
       size: {
         default: 'large',
@@ -46,6 +48,8 @@ export const ImageBlock = Node.create<Record<string, never>, ImageBlockStorage>(
   parseHTML() {
     return [
       { tag: 'figure[data-type="image-block"]' },
+      // Halo 编辑器原生图片 figure
+      { tag: 'figure[data-content-type="image"]' },
       { tag: 'img[src]' },
     ]
   },
@@ -53,11 +57,13 @@ export const ImageBlock = Node.create<Record<string, never>, ImageBlockStorage>(
   renderHTML({ node }) {
     const { src, alt, href, caption, size, align } = node.attrs
     if (!src) return ['figure', { 'data-type': 'image-block' }]
-    // 尺寸/对齐写在 img 自身：Halo 重新解析时即使丢弃 figure，显示效果也不会丢。
+    // 尺寸/对齐写在 img 自身；同时用 width 属性与 figure 的 align-items 兜底 Halo 的规范化。
     const image: [string, Record<string, string>] = ['img', {
       src,
       alt: alt || '',
       loading: 'lazy',
+      width: mediaWidthAttr(size),
+      height: 'auto',
       style: mediaInnerStyle(size, align),
     }]
     const body: unknown = href
@@ -69,6 +75,7 @@ export const ImageBlock = Node.create<Record<string, never>, ImageBlockStorage>(
     }, caption])
     return ['figure', {
       'data-type': 'image-block',
+      'data-content-type': 'image',
       'data-size': size || 'large',
       'data-align': align || 'center',
       style: mediaFigureStyle(align),

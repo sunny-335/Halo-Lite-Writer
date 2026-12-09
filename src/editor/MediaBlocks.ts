@@ -2,7 +2,7 @@ import { Node } from '@tiptap/core'
 import { VueNodeViewRenderer } from '@tiptap/vue-3'
 import MediaBlockNode from './MediaBlockNode.vue'
 import GalleryBlockNode from './GalleryBlockNode.vue'
-import { mediaFigureStyle, mediaInnerStyle, parseMediaAlign, parseMediaSize } from './mediaStyles'
+import { mediaFigureStyle, mediaInnerStyle, mediaWidthAttr, parseMediaAlign, parseMediaSize } from './mediaStyles'
 
 export interface MediaBlockStorage {
   openLibrary: (position: number) => void
@@ -26,16 +26,18 @@ function sharedAttributes() {
     // 描述（图下方的 figcaption）。与内部标题分离：默认留空，不主动显示文件名。
     caption: {
       default: '',
-      parseHTML: (element: HTMLElement) => element.querySelector('figcaption')?.textContent ?? '',
+      parseHTML: (element: HTMLElement) => element.querySelector('figcaption')?.textContent
+        ?? element.closest('figure')?.querySelector('figcaption')?.textContent
+        ?? '',
     },
     height: { default: 480 },
     autoplay: {
       default: false,
-      parseHTML: (element: HTMLElement) => element.querySelector('audio, video')?.hasAttribute('autoplay') ?? false,
+      parseHTML: (element: HTMLElement) => mediaElement(element)?.hasAttribute('autoplay') ?? false,
     },
     loop: {
       default: false,
-      parseHTML: (element: HTMLElement) => element.querySelector('audio, video')?.hasAttribute('loop') ?? false,
+      parseHTML: (element: HTMLElement) => mediaElement(element)?.hasAttribute('loop') ?? false,
     },
     align: {
       default: 'center',
@@ -48,6 +50,11 @@ function mediaStorage(): MediaBlockStorage {
   return { openLibrary: () => {} }
 }
 
+/** 当前解析元素本身可能就是 audio/video，也可能是外层 figure。 */
+function mediaElement(element: HTMLElement): HTMLElement | null {
+  return element.matches('audio, video') ? element : element.querySelector<HTMLElement>('audio, video')
+}
+
 export const AudioBlock = Node.create<Record<string, never>, MediaBlockStorage>({
   name: 'audioBlock',
   group: 'block',
@@ -55,7 +62,11 @@ export const AudioBlock = Node.create<Record<string, never>, MediaBlockStorage>(
   draggable: true,
   selectable: true,
   addAttributes: sharedAttributes,
-  parseHTML: () => [{ tag: 'figure[data-type="audio-block"]' }, { tag: 'audio[src]' }],
+  parseHTML: () => [
+    { tag: 'figure[data-type="audio-block"]' },
+    { tag: 'figure[data-content-type="audio"]' },
+    { tag: 'audio[src]' },
+  ],
   renderHTML({ node }) {
     const { src, caption, autoplay, loop, align } = node.attrs
     if (!src) return ['figure', { 'data-type': 'audio-block' }]
@@ -63,6 +74,7 @@ export const AudioBlock = Node.create<Record<string, never>, MediaBlockStorage>(
       src,
       controls: 'true',
       preload: 'metadata',
+      width: '100%',
       // Halo 的音频只有一种尺寸（整行），不再提供尺寸配置。
       style: mediaInnerStyle('large', align),
     }
@@ -73,6 +85,7 @@ export const AudioBlock = Node.create<Record<string, never>, MediaBlockStorage>(
     if (caption) children.push(['figcaption', { style: 'text-align:center;font-size:0.85em;color:#8a8a8a;margin-top:0.5em;' }, caption])
     return ['figure', {
       'data-type': 'audio-block',
+      'data-content-type': 'audio',
       'data-align': align || 'center',
       style: mediaFigureStyle(align),
     }, ...children]
@@ -97,13 +110,17 @@ export const VideoBlock = Node.create<Record<string, never>, MediaBlockStorage>(
       controls: {
         default: true,
         parseHTML: (element: HTMLElement) => {
-          const video = element.querySelector('video')
+          const video = mediaElement(element)
           return video ? video.hasAttribute('controls') : true
         },
       },
     }
   },
-  parseHTML: () => [{ tag: 'figure[data-type="video-block"]' }, { tag: 'video[src]' }],
+  parseHTML: () => [
+    { tag: 'figure[data-type="video-block"]' },
+    { tag: 'figure[data-content-type="video"]' },
+    { tag: 'video[src]' },
+  ],
   renderHTML({ node }) {
     const { src, caption, autoplay, loop, align, size, controls } = node.attrs
     if (!src) return ['figure', { 'data-type': 'video-block' }]
@@ -111,6 +128,8 @@ export const VideoBlock = Node.create<Record<string, never>, MediaBlockStorage>(
       src,
       preload: 'metadata',
       playsinline: 'true',
+      width: mediaWidthAttr(size),
+      height: 'auto',
       style: mediaInnerStyle(size, align, 'border-radius:12px;'),
     }
     if (controls !== false) videoAttrs.controls = 'true'
@@ -124,6 +143,7 @@ export const VideoBlock = Node.create<Record<string, never>, MediaBlockStorage>(
     if (caption) children.push(['figcaption', { style: 'text-align:center;font-size:0.85em;color:#8a8a8a;margin-top:0.5em;' }, caption])
     return ['figure', {
       'data-type': 'video-block',
+      'data-content-type': 'video',
       'data-align': align || 'center',
       'data-size': size || 'large',
       style: mediaFigureStyle(align),
@@ -163,7 +183,10 @@ export const EmbedBlock = Node.create({
       },
     }
   },
-  parseHTML: () => [{ tag: 'figure[data-type="embed-block"]' }],
+  parseHTML: () => [
+    { tag: 'figure[data-type="embed-block"]' },
+    { tag: 'figure[data-content-type="embed"]' },
+  ],
   renderHTML({ node }) {
     const { src, height, size, align } = node.attrs
     if (!src) return ['figure', { 'data-type': 'embed-block' }]
@@ -171,12 +194,14 @@ export const EmbedBlock = Node.create({
       'figure',
       {
         'data-type': 'embed-block',
+        'data-content-type': 'embed',
         'data-size': size || 'large',
         'data-align': align || 'center',
         style: mediaFigureStyle(align),
       },
       ['iframe', {
         src,
+        width: mediaWidthAttr(size),
         height: String(height || 480),
         loading: 'lazy',
         // 尺寸与对齐写在 iframe 自身，Halo 丢弃外层 figure 时也能保持。
