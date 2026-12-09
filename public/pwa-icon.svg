@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Halo Lite Writer">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="HaloQuill">
   <rect width="512" height="512" rx="112" fill="#18181b"/>
   <path d="M150 356V156h44v78h92v-78h44v200h-44v-82h-92v82z" fill="#fff"/>
   <circle cx="368" cy="150" r="22" fill="#fff"/>

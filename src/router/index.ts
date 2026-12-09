@@ -107,7 +107,7 @@ router.beforeEach(async (to) => {
 })
 
 router.afterEach((route) => {
-  document.title = `${String(route.meta.title ?? '写作')} · Halo Lite Writer`
+  document.title = `${String(route.meta.title ?? '写作')} · HaloQuill`
   if (route.name !== 'login') prefetchViews()
 })
 

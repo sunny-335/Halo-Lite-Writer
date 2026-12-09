@@ -7,8 +7,8 @@
           <PenLine :size="20" stroke-width="1.8" />
         </span>
         <span>
-          <span class="block text-[15px] font-semibold tracking-tight">Halo Lite</span>
-          <span class="block text-[11px] uppercase tracking-[0.2em] text-zinc-400">Writer</span>
+          <span class="block text-[15px] font-semibold tracking-tight">HaloQuill</span>
+          <span class="block text-[11px] uppercase tracking-[0.2em] text-zinc-400">Writing Desk</span>
         </span>
       </RouterLink>
 

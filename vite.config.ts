@@ -16,9 +16,9 @@ export default defineConfig({
       injectRegister: null,
       includeAssets: ['favicon.svg', 'pwa-icon.svg'],
       manifest: {
-        name: 'Halo Lite Writer',
-        short_name: 'Halo Lite',
-        description: '为 Halo 博客定制的轻量、离线优先写作客户端',
+        name: 'HaloQuill',
+        short_name: 'HaloQuill',
+        description: '为 Halo 打造的一站式写作与发布工作台',
         lang: 'zh-CN',
         start_url: '/',
         scope: '/',

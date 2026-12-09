@@ -72,17 +72,30 @@
           </div>
         </template>
       </div>
-      <div v-if="node.attrs.src" class="flex flex-wrap items-center gap-2 border-t border-zinc-200 p-2" contenteditable="false">
-        <input
-          :value="node.attrs.caption"
-          class="h-9 min-w-0 flex-1 rounded-lg border border-zinc-200 px-3 text-xs outline-none focus:border-zinc-500"
-          :placeholder="isAudio ? '音频描述（可选，留空则不显示）' : '视频描述（可选，留空则不显示）'"
-          aria-label="媒体描述"
-          @change="updateCaption"
-        />
-        <button type="button" class="media-action" :disabled="uploading" @click="upload">替换</button>
-        <button type="button" class="media-action" @click="openLibrary">附件库</button>
-        <button type="button" class="media-action text-red-500" @click="deleteNode">删除</button>
+      <div v-if="node.attrs.src" class="border-t border-zinc-200 p-2" contenteditable="false">
+        <div class="flex flex-wrap items-center gap-2">
+          <input
+            :value="draftSrc"
+            class="h-9 min-w-0 flex-1 rounded-lg border border-zinc-200 px-3 text-xs outline-none focus:border-zinc-500"
+            :placeholder="isAudio ? '音频链接，可直接修改' : '视频链接，可直接修改'"
+            aria-label="媒体链接"
+            @input="draftSrc = ($event.target as HTMLInputElement).value"
+            @keydown.enter.prevent="applySrc"
+          />
+          <button type="button" class="media-action media-action-primary" @click="applySrc">应用</button>
+        </div>
+        <div class="mt-2 flex flex-wrap items-center gap-2">
+          <input
+            :value="node.attrs.caption"
+            class="h-9 min-w-0 flex-1 rounded-lg border border-zinc-200 px-3 text-xs outline-none focus:border-zinc-500"
+            :placeholder="isAudio ? '音频描述（可选，留空则不显示）' : '视频描述（可选，留空则不显示）'"
+            aria-label="媒体描述"
+            @change="updateCaption"
+          />
+          <button type="button" class="media-action" :disabled="uploading" @click="upload">替换</button>
+          <button type="button" class="media-action" @click="openLibrary">附件库</button>
+          <button type="button" class="media-action text-red-500" @click="deleteNode">删除</button>
+        </div>
       </div>
       <div v-if="node.attrs.src" class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-zinc-100 px-2 py-2 text-[11px] text-zinc-500" contenteditable="false">
         <label class="flex cursor-pointer items-center gap-1.5">
@@ -129,10 +142,12 @@ const settings = useSettingsStore()
 const uploading = ref(false)
 const progress = ref(0)
 const draftUrl = ref(String(props.node.attrs.src ?? ''))
+const draftSrc = ref(String(props.node.attrs.src ?? ''))
 
-// 撤销/重做或外部更新节点 src 时，同步嵌入地址输入框。
+// 撤销/重做或外部更新节点 src 时，同步嵌入地址与媒体链接输入框。
 watch(() => props.node.attrs.src, (value) => {
   draftUrl.value = String(value ?? '')
+  draftSrc.value = String(value ?? '')
 })
 
 const isEmbed = computed(() => props.node.type.name === 'embedBlock')
@@ -156,6 +171,18 @@ function setNumber(key: string, event: Event): void {
 
 function updateCaption(event: Event): void {
   props.updateAttributes({ caption: (event.target as HTMLInputElement).value })
+}
+
+/** 手动修改视频/音频的媒体链接。 */
+function applySrc(): void {
+  const value = draftSrc.value.trim()
+  if (!value) {
+    draftSrc.value = String(props.node.attrs.src ?? '')
+    showFailToast('媒体链接不能为空')
+    return
+  }
+  if (value === props.node.attrs.src) return
+  props.updateAttributes({ src: value })
 }
 
 function openLibrary(): void {

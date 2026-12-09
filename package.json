@@ -1,7 +1,12 @@
 {
-  "name": "halo-lite-writer",
+  "name": "haloquill",
   "version": "1.0.0",
   "private": true,
+  "description": "为 Halo 打造的一站式写作与发布工作台",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sunny-335/HaloQuill.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",

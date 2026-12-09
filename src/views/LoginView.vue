@@ -6,8 +6,8 @@
           <PenLine :size="21" stroke-width="1.8" />
         </span>
         <div>
-          <p class="text-[15px] font-semibold tracking-tight">Halo Lite</p>
-          <p class="text-[11px] uppercase tracking-[0.2em] text-zinc-400">Writer</p>
+          <p class="text-[15px] font-semibold tracking-tight">HaloQuill</p>
+          <p class="text-[11px] uppercase tracking-[0.2em] text-zinc-400">Writing Desk</p>
         </div>
       </div>
 
@@ -38,7 +38,7 @@
         </div>
       </form>
 
-      <p class="mt-6 text-center text-[10px] tracking-wide text-zinc-300">Halo Lite Writer · 暖心向阳335</p>
+      <p class="mt-6 text-center text-[10px] tracking-wide text-zinc-300">HaloQuill · 暖心向阳335</p>
     </div>
   </div>
 </template>

@@ -369,7 +369,7 @@ async function exportSelected(): Promise<void> {
     if (files.length === 1) {
       downloadBlob(new Blob([files[0].content], { type: 'text/markdown;charset=utf-8' }), `${files[0].name}.md`)
     } else {
-      downloadBlob(await draftsToZip(files), `halo-lite-writer-${new Date().toISOString().slice(0, 10)}.zip`)
+      downloadBlob(await draftsToZip(files), `haloquill-${new Date().toISOString().slice(0, 10)}.zip`)
     }
     showSuccessToast(`已导出 ${files.length} 篇`)
     exportMode.value = false

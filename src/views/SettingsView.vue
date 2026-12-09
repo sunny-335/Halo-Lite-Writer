@@ -106,7 +106,7 @@
           <div class="info-card"><HardDrive :size="18" /><div><h2>离线优先</h2><p>有内容的草稿与最近 20 个快照保存在当前浏览器。</p></div></div>
           <div class="info-card"><ShieldCheck :size="18" /><div><h2>加密令牌</h2><p>令牌使用由密码派生的密钥加密，明文不写入本地存储。</p></div></div>
         </section>
-        <p class="pt-2 text-center text-[10px] tracking-wide text-zinc-300">Halo Lite Writer · 暖心向阳335</p>
+        <p class="pt-2 text-center text-[10px] tracking-wide text-zinc-300"><a class="transition hover:text-zinc-500" href="https://github.com/sunny-335/HaloQuill" target="_blank" rel="noreferrer">HaloQuill</a> · 暖心向阳335</p>
       </form>
     </div>
 

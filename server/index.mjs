@@ -7,7 +7,7 @@ let DatabaseSync
 try {
   ({ DatabaseSync } = await import('node:sqlite'))
 } catch {
-  console.error('[halo-lite-writer] 当前 Node 不支持内置 node:sqlite。请使用 Node 24+，或 Node 22.5+ 并加 --experimental-sqlite 参数运行。')
+  console.error('[haloquill] 当前 Node 不支持内置 node:sqlite。请使用 Node 24+，或 Node 22.5+ 并加 --experimental-sqlite 参数运行。')
   process.exit(1)
 }
 
@@ -395,9 +395,9 @@ const server = createServer((req, res) => {
 })
 
 server.listen(port, host, () => {
-  console.log(`[halo-lite-writer] listening on http://${host}:${port}`)
-  console.log(`[halo-lite-writer] static dir: ${distDir}`)
-  console.log(`[halo-lite-writer] data dir: ${dataDir}`)
+  console.log(`[haloquill] listening on http://${host}:${port}`)
+  console.log(`[haloquill] static dir: ${distDir}`)
+  console.log(`[haloquill] data dir: ${dataDir}`)
 })
 
 function shutdown() {

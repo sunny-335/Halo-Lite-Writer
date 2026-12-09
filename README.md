@@ -1,6 +1,6 @@
-# Halo Lite Writer
+# HaloQuill
 
-为 [Halo](https://halo.run) 博客打造的轻量写作客户端。移动端优先、离线优先，专注高频排版、媒体与发布流程。
+为 [Halo](https://halo.run) 打造的一站式写作与发布工作台。移动端优先、离线优先，覆盖写作、排版、媒体、分类与发布全流程。
 
 ## 功能特性
 
@@ -43,16 +43,16 @@
 镜像由 GitHub Actions 构建并推送至 GHCR：
 
 ```text
-ghcr.io/sunny-335/halo-lite-writer
+ghcr.io/sunny-335/haloquill
 ```
 
 ```bash
 docker run -d \
-  --name halo-lite-writer \
+  --name haloquill \
   --restart unless-stopped \
   -p 8080:80 \
-  -v halo-lite-writer-data:/app/data \
-  ghcr.io/sunny-335/halo-lite-writer:latest
+  -v haloquill-data:/app/data \
+  ghcr.io/sunny-335/haloquill:latest
 ```
 
 - 容器监听 `80`，内置 `/healthz` 健康检查。
@@ -70,8 +70,8 @@ echo "$GITHUB_TOKEN" | docker login ghcr.io -u sunny-335 --password-stdin
 ```yaml
 services:
   writer:
-    image: ghcr.io/sunny-335/halo-lite-writer:latest
-    container_name: halo-lite-writer
+    image: ghcr.io/sunny-335/haloquill:latest
+    container_name: haloquill
     restart: unless-stopped
     expose:
       - "80"
@@ -80,7 +80,7 @@ services:
 
   gateway:
     image: nginx:1.27-alpine
-    container_name: halo-lite-writer-gateway
+    container_name: haloquill-gateway
     restart: unless-stopped
     depends_on:
       - writer
@@ -128,11 +128,11 @@ docker compose up -d
 ### 自定义构建
 
 ```bash
-git clone git@github.com:sunny-335/Halo-Lite-Writer.git
-cd Halo-Lite-Writer
+git clone https://github.com/sunny-335/HaloQuill.git
+cd HaloQuill
 
-docker build -t halo-lite-writer:local .
-docker run -d --name halo-lite-writer -p 8080:80 -v halo-lite-writer-data:/app/data halo-lite-writer:local
+docker build -t haloquill:local .
+docker run -d --name haloquill -p 8080:80 -v haloquill-data:/app/data haloquill:local
 ```
 
 ### `/halo-api` 反向代理

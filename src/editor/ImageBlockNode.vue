@@ -9,6 +9,17 @@
         </div>
       </div>
       <div class="space-y-2 border-t border-zinc-200 bg-white p-2" contenteditable="false">
+        <div class="flex flex-wrap items-center gap-2">
+          <input
+            :value="draftSrc"
+            class="h-9 min-w-0 flex-1 rounded-lg border border-zinc-200 px-3 text-xs outline-none focus:border-zinc-500"
+            placeholder="图片链接，可直接修改"
+            aria-label="图片链接"
+            @input="draftSrc = ($event.target as HTMLInputElement).value"
+            @keydown.enter.prevent="applySrc"
+          />
+          <button type="button" class="image-action" @click.stop="applySrc">应用</button>
+        </div>
         <input
           :value="node.attrs.caption"
           class="h-9 w-full rounded-lg border border-zinc-200 px-3 text-xs outline-none focus:border-zinc-500"
@@ -81,7 +92,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { NodeViewWrapper, nodeViewProps } from '@tiptap/vue-3'
 import { showFailToast } from 'vant'
 import { ImageIcon, Images, Upload } from 'lucide-vue-next'
@@ -94,6 +105,12 @@ const props = defineProps(nodeViewProps)
 const settings = useSettingsStore()
 const uploading = ref(false)
 const progress = ref(0)
+const draftSrc = ref(String(props.node.attrs.src ?? ''))
+
+// 撤销/重做或从附件库替换后，同步图片链接输入框。
+watch(() => props.node.attrs.src, (value) => {
+  draftSrc.value = String(value ?? '')
+})
 const frameStyle = computed(() => mediaFrameStyle(props.node.attrs.size, props.node.attrs.align))
 const sizeOptions = [
   { value: 'large', label: '大' },
@@ -108,6 +125,18 @@ const alignOptions = [
 
 function setSize(size: string): void {
   props.updateAttributes({ size })
+}
+
+/** 手动修改图片链接。 */
+function applySrc(): void {
+  const value = draftSrc.value.trim()
+  if (!value) {
+    draftSrc.value = String(props.node.attrs.src ?? '')
+    showFailToast('图片链接不能为空')
+    return
+  }
+  if (value === props.node.attrs.src) return
+  props.updateAttributes({ src: value })
 }
 
 function setAlign(align: string): void {
