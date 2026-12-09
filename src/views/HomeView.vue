@@ -85,11 +85,13 @@ import { excerpt, formatDate } from '../lib/utils'
 import { useDraftStore } from '../stores/drafts'
 import { useMomentsStore } from '../stores/moments'
 import { useSettingsStore } from '../stores/settings'
+import { useOnline } from '../lib/online'
 
 const router = useRouter()
 const store = useDraftStore()
 const settings = useSettingsStore()
 const moments = useMomentsStore()
+const online = useOnline()
 
 const recent = computed(() => store.activeDrafts[0] ?? null)
 const recentList = computed(() => store.activeDrafts.slice(0, 5))
@@ -113,7 +115,7 @@ const shortcuts = computed(() => {
   const items = [
     { name: 'drafts', label: '文章', hint: `${store.activeDrafts.length} 篇本地草稿`, icon: Files },
     { name: 'attachments', label: '附件库', hint: '图片与文件管理', icon: Images },
-    { name: 'settings', label: '设置', hint: settings.isConfigured ? 'Halo 已连接' : '待配置令牌', icon: Settings },
+    { name: 'settings', label: '设置', hint: !online.value ? '离线模式' : settings.isConfigured ? 'Halo 已连接' : '待配置令牌', icon: Settings },
   ]
   if (moments.supported) items.splice(1, 0, { name: 'moments', label: '瞬间', hint: '记录此刻', icon: Zap })
   return items

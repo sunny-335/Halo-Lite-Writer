@@ -37,8 +37,8 @@
       <div class="mt-auto">
         <div class="rounded-xl border border-zinc-200/80 bg-white p-3 shadow-sm">
           <div class="flex items-center gap-2 text-xs font-medium text-zinc-600">
-            <span class="h-2 w-2 rounded-full" :class="settings.isConfigured ? 'bg-emerald-500' : 'bg-amber-500'" />
-            {{ settings.isConfigured ? 'Halo 已连接' : '待配置令牌' }}
+            <span class="h-2 w-2 rounded-full" :class="online ? (settings.isConfigured ? 'bg-emerald-500' : 'bg-amber-500') : 'bg-zinc-400'" />
+            {{ online ? (settings.isConfigured ? 'Halo 已连接' : '待配置令牌') : '离线模式' }}
           </div>
           <p class="mt-1.5 truncate text-[11px] text-zinc-400">
             {{ settings.config.siteUrl || '尚未登录站点' }}
@@ -92,6 +92,7 @@ import { useSettingsStore } from './stores/settings'
 import { useMomentsStore } from './stores/moments'
 import { dialogConfirmColor } from './stores/theme'
 import { hasDraftContent } from './lib/utils'
+import { useOnline } from './lib/online'
 
 interface NavItem {
   name: string
@@ -122,6 +123,8 @@ const navigation = computed<NavItem[]>(() => {
 })
 const patVisible = ref(false)
 const isLoginPage = computed(() => route.name === 'login')
+// 离线时即使已配置令牌也无法访问 Halo，状态需要显示「离线模式」。
+const online = useOnline()
 
 async function newDraft() {
   await draftsStore.persistCurrent()

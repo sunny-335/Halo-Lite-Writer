@@ -186,6 +186,7 @@
       @select="onDraftAction"
     />
     <DraftHistory v-model:show="showHistory" :draft-id="selectedDraft?.id ?? null" @restored="openRestored" />
+    <CommentListDialog v-model:show="commentTarget.show" kind="Post" :name="commentTarget.name" :title="commentTarget.title" />
     <PostSettingsDialog
       v-model:show="showPostSettings"
       :draft="selectedDraft"
@@ -205,11 +206,12 @@ import type { ActionSheetAction } from 'vant'
 import { showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast, showToast } from 'vant'
 import { ArrowRight, Check, CloudOff, CloudUpload, ExternalLink, FileUp, FolderTree, MoreHorizontal, Package, Plus, RefreshCw, RotateCcw, SquarePen, Trash2 } from 'lucide-vue-next'
 
-type DraftAction = ActionSheetAction & { value: 'settings' | 'history' | 'export' | 'delete' }
-type RemoteAction = ActionSheetAction & { value: 'edit' | 'export' | 'publish' | 'unpublish' | 'delete' }
+type DraftAction = ActionSheetAction & { value: 'settings' | 'history' | 'comments' | 'export' | 'delete' }
+type RemoteAction = ActionSheetAction & { value: 'edit' | 'comments' | 'export' | 'publish' | 'unpublish' | 'delete' }
 import DraftHistory from '../components/DraftHistory.vue'
 import PostSettingsDialog from '../components/PostSettingsDialog.vue'
 import SyncStatus from '../components/SyncStatus.vue'
+import CommentListDialog from '../components/CommentListDialog.vue'
 import type { Draft, HaloTaxonomy, ListedPost, PostSettingsValue } from '../types'
 import { excerpt, formatDate, normalizeSiteUrl } from '../lib/utils'
 import { buildExportFileName, downloadBlob, draftToMarkdown, draftsToZip, EXPORT_NAME_FIELDS, markdownToDraft, type ExportNameField } from '../lib/markdown'
@@ -242,6 +244,7 @@ const showActions = ref(false)
 const showRemoteActions = ref(false)
 const showHistory = ref(false)
 const showPostSettings = ref(false)
+const commentTarget = ref({ show: false, name: '', title: '评论' })
 const selectedDraft = ref<Draft | null>(null)
 const selectedRemote = ref<ListedPost | null>(null)
 const categories = ref<HaloTaxonomy[]>([])
@@ -250,6 +253,7 @@ const taxonomyLoading = ref(false)
 const draftActions: DraftAction[] = [
   { name: '文章设置', value: 'settings' },
   { name: '查看版本记录', value: 'history' },
+  { name: '评论', value: 'comments' },
   { name: '导出为 Markdown', value: 'export' },
   { name: '删除本地草稿', value: 'delete', color: '#dc2626' },
 ]
@@ -258,6 +262,7 @@ const remoteActions = computed<RemoteAction[]>(() => {
   const published = Boolean(postOf(selectedRemote.value).spec.publish)
   return [
     { name: '在 Lite Writer 中编辑', value: 'edit' },
+    { name: '评论', value: 'comments' },
     { name: '导出为 Markdown', value: 'export' },
     published
       ? { name: '取消发布', value: 'unpublish' }
@@ -405,6 +410,15 @@ async function onDraftAction(action: ActionSheetAction): Promise<void> {
     showHistory.value = true
     return
   }
+  if (value === 'comments') {
+    const d = selectedDraft.value
+    if (!d.postName) {
+      showFailToast('该草稿尚未同步到 Halo，暂无评论')
+      return
+    }
+    commentTarget.value = { show: true, name: d.postName, title: d.title || '评论' }
+    return
+  }
   if (value === 'export') {
     const d = selectedDraft.value
     exportOne({ title: d.title, publishTime: d.publishTime, updatedAt: d.updatedAt, createdAt: d.createdAt, id: d.id }, d.html)
@@ -532,6 +546,11 @@ async function onRemoteAction(action: ActionSheetAction): Promise<void> {
   const value = (action as RemoteAction).value
   if (value === 'edit') {
     await editRemote(item)
+    return
+  }
+  if (value === 'comments') {
+    const post = postOf(item)
+    commentTarget.value = { show: true, name: post.metadata.name, title: post.spec.title || '评论' }
     return
   }
   if (!settings.isConfigured) {

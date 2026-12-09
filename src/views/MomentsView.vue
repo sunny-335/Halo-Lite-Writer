@@ -29,14 +29,14 @@
                 <button type="button" class="moment-remove absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-zinc-900/70 text-white" aria-label="移除图片" @click="media.splice(index, 1)"><X :size="13" /></button>
               </div>
             </div>
-            <div class="mt-3 flex flex-wrap items-center gap-2 border-t border-zinc-100 pt-3">
-              <button type="button" class="moment-tool" :disabled="media.length >= MAX_IMAGES" @click="showLibrary = true">
+            <div class="mt-3 flex items-center gap-1.5 border-t border-zinc-100 pt-3">
+              <button type="button" class="moment-tool shrink-0" :disabled="media.length >= MAX_IMAGES" @click="showLibrary = true">
                 <Images :size="15" /> 图片{{ media.length ? ` ${media.length}/${MAX_IMAGES}` : '' }}
               </button>
-              <button type="button" class="moment-tool" @click="openTimePicker"><CalendarClock :size="15" /> {{ releaseLabel }}</button>
+              <button type="button" class="moment-tool min-w-0 truncate" @click="openTimePicker"><CalendarClock :size="15" class="shrink-0" /> <span class="truncate">{{ releaseLabel }}</span></button>
               <button
                 type="button"
-                class="moment-tool w-9 items-center justify-center px-0 md:w-8"
+                class="moment-tool w-9 shrink-0 items-center justify-center px-0 md:w-8"
                 :class="visible === 'PRIVATE' ? 'text-red-500' : 'text-emerald-600'"
                 :aria-pressed="visible === 'PRIVATE'"
                 :title="visible === 'PRIVATE' ? '私有访问' : '公开访问'"
@@ -46,7 +46,7 @@
                 <EyeOff v-if="visible === 'PRIVATE'" :size="15" />
                 <Eye v-else :size="15" />
               </button>
-              <div class="ml-auto flex items-center gap-2">
+              <div class="ml-auto flex shrink-0 items-center gap-2">
                 <button v-if="editing" type="button" class="moment-tool" @click="cancelEdit">取消</button>
                 <button
                   type="button"
@@ -102,7 +102,9 @@
 
                   <footer class="mt-2 flex items-center gap-4 text-[11px] text-zinc-400">
                     <span class="flex items-center gap-1"><Heart :size="13" /> {{ entry.stats?.upvote ?? 0 }}</span>
-                    <span class="flex items-center gap-1"><MessageCircle :size="13" /> {{ entry.stats?.comment ?? 0 }}</span>
+                    <button type="button" class="flex items-center gap-1 transition hover:text-zinc-700" :aria-label="`查看评论，共 ${entry.stats?.comment ?? 0} 条`" @click="openMomentComments(entry)">
+                      <MessageCircle :size="13" /> {{ entry.stats?.comment ?? 0 }}
+                    </button>
                     <span v-if="entry.moment.spec.visible === 'PRIVATE'" class="rounded-full bg-zinc-100 px-2 py-0.5">私密</span>
                     <a v-if="entry.moment.status?.permalink" :href="permalink(entry)" target="_blank" rel="noopener" class="ml-auto hover:text-zinc-700" title="查看原文"><ExternalLink :size="13" /></a>
                   </footer>
@@ -199,11 +201,21 @@
         </div>
         <div class="flex items-center gap-3 border-t border-zinc-100 px-4 py-3 text-[11px] text-zinc-400">
           <span class="flex items-center gap-1"><Heart :size="13" /> {{ detailEntry.stats?.upvote ?? 0 }}</span>
-          <span class="flex items-center gap-1"><MessageCircle :size="13" /> {{ detailEntry.stats?.comment ?? 0 }}</span>
+          <button type="button" class="flex items-center gap-1 transition hover:text-zinc-700" @click="openMomentComments(detailEntry)">
+            <MessageCircle :size="13" /> {{ detailEntry.stats?.comment ?? 0 }}
+          </button>
           <a v-if="detailEntry.moment.status?.permalink" :href="permalink(detailEntry)" target="_blank" rel="noopener" class="ml-auto hover:text-zinc-700">查看原文</a>
         </div>
       </div>
     </van-popup>
+
+    <CommentListDialog
+      v-model:show="commentTarget.show"
+      kind="Moment"
+      group="moment.halo.run"
+      :name="commentTarget.name"
+      :title="commentTarget.title"
+    />
   </div>
 </template>
 
@@ -221,6 +233,7 @@ import { useMomentsStore } from '../stores/moments'
 
 // 附件库只在打开选图时才会用到，异步加载避免拖慢瞬间页首屏。
 const AttachmentLibrary = defineAsyncComponent(() => import('../components/AttachmentLibrary.vue'))
+const CommentListDialog = defineAsyncComponent(() => import('../components/CommentListDialog.vue'))
 
 const MAX_IMAGES = 9
 
@@ -245,6 +258,11 @@ let page = 1
 const showDetail = ref(false)
 const detailEntry = ref<ListedMoment | null>(null)
 const openMenu = ref('')
+const commentTarget = ref({ show: false, name: '', title: '瞬间评论' })
+
+function openMomentComments(entry: ListedMoment): void {
+  commentTarget.value = { show: true, name: entry.moment.metadata.name, title: '瞬间评论' }
+}
 
 const showTimePicker = ref(false)
 const releaseAt = ref(new Date())

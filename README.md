@@ -51,7 +51,7 @@ ghcr.io/sunny-335/haloquill
 docker run -d \
   --name haloquill \
   --restart unless-stopped \
-  -p 8080:80 \
+  -p 8888:80 \
   -v haloquill-data:/app/data \
   ghcr.io/sunny-335/haloquill:latest
 ```
@@ -87,7 +87,7 @@ services:
       - writer
       - halo
     ports:
-      - "8080:80"
+      - "8888:80"
     volumes:
       - ./gateway.conf:/etc/nginx/conf.d/default.conf:ro
 
@@ -133,7 +133,7 @@ git clone https://github.com/sunny-335/HaloQuill.git
 cd HaloQuill
 
 docker build -t haloquill:local .
-docker run -d --name haloquill -p 8080:80 -v haloquill-data:/app/data haloquill:local
+docker run -d --name haloquill -p 8888:80 -v haloquill-data:/app/data haloquill:local
 ```
 
 ### `/halo-api` 反向代理

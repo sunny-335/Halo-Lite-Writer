@@ -38,33 +38,40 @@
       </div>
 
       <div v-else class="space-y-2.5">
-        <article v-for="item in items" :key="item.comment.metadata.name" class="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
+        <article v-for="item in items" :key="item.name" class="rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm">
           <div class="flex items-start gap-3">
-            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-xs font-medium text-zinc-500">
-              {{ initial(item) }}
-            </span>
+            <img v-if="item.author.avatar" :src="item.author.avatar" :alt="item.author.displayName" class="h-8 w-8 shrink-0 rounded-full object-cover" loading="lazy" />
+            <span v-else class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-xs font-medium text-zinc-500">{{ initial(item) }}</span>
             <div class="min-w-0 flex-1">
               <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span class="text-xs font-medium text-zinc-800">{{ item.owner?.displayName || item.comment.spec.owner?.displayName || '匿名' }}</span>
-                <span class="text-[10px] text-zinc-400">{{ formatDate(item.comment.spec.creationTime || item.comment.metadata.creationTimestamp) }}</span>
+                <a v-if="item.author.website" :href="item.author.website" target="_blank" rel="noopener noreferrer" class="text-xs font-medium text-zinc-800 underline-offset-2 hover:underline">{{ item.author.displayName }}</a>
+                <span v-else class="text-xs font-medium text-zinc-800">{{ item.author.displayName }}</span>
+                <span class="text-[10px] text-zinc-400">{{ formatDate(item.time) }}</span>
                 <span class="rounded-full px-1.5 py-0.5 text-[10px]" :class="statusClass(item)">{{ statusLabel(item) }}</span>
               </div>
-              <p class="mt-1 truncate text-[11px] text-zinc-400">评论于 {{ commentSubjectTitle(item) }}</p>
-              <p class="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-zinc-700">{{ plainText(item.comment.spec.raw || item.comment.spec.content || '') }}</p>
+              <p class="mt-1 truncate text-[11px] text-zinc-400">
+                评论于
+                <a v-if="item.subjectUrl" :href="item.subjectUrl" target="_blank" rel="noopener noreferrer" class="underline-offset-2 hover:text-zinc-600 hover:underline">{{ item.subjectTitle }}</a>
+                <span v-else>{{ item.subjectTitle }}</span>
+              </p>
+              <p class="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-zinc-700">{{ item.text }}</p>
               <div class="mt-3 flex flex-wrap items-center gap-1.5">
-                <button v-if="!item.comment.spec.approved" type="button" class="comment-action text-emerald-600" @click="patch(item, { approved: true })">
+                <button v-if="!item.approved" type="button" class="comment-action text-emerald-600" @click="patch(item, { approved: true })">
                   <Check :size="13" /> 通过
                 </button>
-                <button v-if="!item.comment.spec.hidden" type="button" class="comment-action" @click="patch(item, { hidden: true })">
+                <button v-if="!item.hidden" type="button" class="comment-action" @click="patch(item, { hidden: true })">
                   <EyeOff :size="13" /> 隐藏
                 </button>
                 <button v-else type="button" class="comment-action" @click="patch(item, { hidden: false })">
                   <Eye :size="13" /> 显示
                 </button>
+                <button type="button" class="comment-action" @click="openReply(item)">
+                  <Reply :size="13" /> 回复
+                </button>
                 <button type="button" class="comment-action text-red-500" @click="remove(item)">
                   <Trash2 :size="13" /> 删除
                 </button>
-                <a v-if="item.permalink" :href="item.permalink" target="_blank" rel="noreferrer" class="comment-action ml-auto">查看</a>
+                <button type="button" class="comment-action ml-auto" @click="openDetail(item)">查看</button>
               </div>
             </div>
           </div>
@@ -78,17 +85,78 @@
         </div>
       </div>
     </div>
+
+    <van-popup v-model:show="replyVisible" position="bottom" round :style="{ maxHeight: '70%' }">
+      <div class="p-4">
+        <p class="text-sm font-medium text-zinc-900">回复 {{ replyTarget?.author.displayName || '' }}</p>
+        <p class="mt-1 line-clamp-2 text-[11px] text-zinc-400">{{ replyTarget?.text }}</p>
+        <textarea v-model="replyText" rows="4" class="mt-3 w-full resize-none rounded-xl border border-zinc-200 px-3 py-2 text-sm outline-none focus:border-zinc-500" placeholder="写下回复…" />
+        <div class="mt-3 flex justify-end gap-2">
+          <button type="button" class="h-9 rounded-lg border border-zinc-200 px-4 text-xs text-zinc-600" @click="replyVisible = false">取消</button>
+          <button type="button" class="h-9 rounded-lg bg-zinc-900 px-4 text-xs font-medium text-white disabled:opacity-40" :disabled="replying || !replyText.trim()" @click="submitReply">
+            {{ replying ? '发送中…' : '回复' }}
+          </button>
+        </div>
+      </div>
+    </van-popup>
+
+    <van-popup v-model:show="detailVisible" position="bottom" round :style="{ maxHeight: '78%' }">
+      <div v-if="detailComment" class="max-h-[70vh] overflow-y-auto p-4">
+        <div class="mb-3 flex items-start justify-between gap-3">
+          <p class="text-sm font-semibold text-zinc-900">评论详情</p>
+          <button type="button" class="flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100" aria-label="关闭" @click="detailVisible = false">
+            <X :size="16" />
+          </button>
+        </div>
+        <div class="flex items-start gap-3">
+          <img v-if="detailComment.author.avatar" :src="detailComment.author.avatar" :alt="detailComment.author.displayName" class="h-9 w-9 shrink-0 rounded-full object-cover" />
+          <span v-else class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-xs font-medium text-zinc-500">{{ initial(detailComment) }}</span>
+          <div class="min-w-0 flex-1">
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <a v-if="detailComment.author.website" :href="detailComment.author.website" target="_blank" rel="noopener noreferrer" class="text-xs font-medium text-zinc-800 underline-offset-2 hover:underline">{{ detailComment.author.displayName }}</a>
+              <span v-else class="text-xs font-medium text-zinc-800">{{ detailComment.author.displayName }}</span>
+              <span class="text-[10px] text-zinc-400">{{ formatDate(detailComment.time) }}</span>
+              <span class="rounded-full px-1.5 py-0.5 text-[10px]" :class="statusClass(detailComment)">{{ statusLabel(detailComment) }}</span>
+            </div>
+            <p class="mt-1 text-[11px] text-zinc-400">
+              评论于
+              <a v-if="detailComment.subjectUrl" :href="detailComment.subjectUrl" target="_blank" rel="noopener noreferrer" class="underline-offset-2 hover:text-zinc-600 hover:underline">{{ detailComment.subjectTitle }}</a>
+              <span v-else>{{ detailComment.subjectTitle }}</span>
+            </p>
+            <p class="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-zinc-700">{{ detailComment.text }}</p>
+          </div>
+        </div>
+        <div class="mt-4 flex flex-wrap items-center gap-1.5 border-t border-zinc-100 pt-3">
+          <button v-if="!detailComment.approved" type="button" class="comment-action text-emerald-600" @click="patch(detailComment, { approved: true })">
+            <Check :size="13" /> 通过
+          </button>
+          <button v-if="!detailComment.hidden" type="button" class="comment-action" @click="patch(detailComment, { hidden: true })">
+            <EyeOff :size="13" /> 隐藏
+          </button>
+          <button v-else type="button" class="comment-action" @click="patch(detailComment, { hidden: false })">
+            <Eye :size="13" /> 显示
+          </button>
+          <button type="button" class="comment-action" @click="openReply(detailComment)">
+            <Reply :size="13" /> 回复
+          </button>
+          <button type="button" class="comment-action text-red-500" @click="remove(detailComment)">
+            <Trash2 :size="13" /> 删除
+          </button>
+          <a v-if="detailComment.permalink" :href="detailComment.permalink" target="_blank" rel="noreferrer" class="comment-action ml-auto">在站点查看</a>
+        </div>
+      </div>
+    </van-popup>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { showConfirmDialog, showFailToast, showToast } from 'vant'
-import { Check, Eye, EyeOff, MessageSquare, RefreshCw, Search, Trash2 } from 'lucide-vue-next'
-import { commentSubjectTitle, deleteComment, fetchComments, updateComment } from '../lib/comments'
-import type { CommentSpec, ListedComment } from '../lib/comments'
+import { Check, Eye, EyeOff, MessageSquare, RefreshCw, Reply, Search, Trash2, X } from 'lucide-vue-next'
+import { deleteComment, fetchComments, normalizeListed, replyComment, updateComment } from '../lib/comments'
+import type { CommentSpec, CommentView } from '../lib/comments'
 import { useSettingsStore } from '../stores/settings'
-import { formatDate, plainText } from '../lib/utils'
+import { formatDate } from '../lib/utils'
 
 type FilterValue = 'all' | 'pending' | 'approved'
 
@@ -103,13 +171,26 @@ const filters: Array<{ value: FilterValue; label: string }> = [
 
 const filter = ref<FilterValue>('all')
 const keyword = ref('')
-const items = ref<ListedComment[]>([])
+const items = ref<CommentView[]>([])
 const total = ref(0)
 const page = ref(0)
 const hasNext = ref(false)
 const loading = ref(false)
 const loadingMore = ref(false)
 const error = ref('')
+
+const replyVisible = ref(false)
+const replyTarget = ref<CommentView | null>(null)
+const replyText = ref('')
+const replying = ref(false)
+
+const detailVisible = ref(false)
+const detailComment = ref<CommentView | null>(null)
+
+function openDetail(item: CommentView): void {
+  detailComment.value = item
+  detailVisible.value = true
+}
 
 let keywordTimer: number | undefined
 
@@ -138,7 +219,8 @@ async function load(reset = true): Promise<void> {
       keyword: keyword.value.trim() || undefined,
       ...query.value,
     })
-    items.value = reset ? result.items ?? [] : [...items.value, ...(result.items ?? [])]
+    const next = (result.items ?? []).map((item) => normalizeListed(item, settings.config.siteUrl))
+    items.value = reset ? next : [...items.value, ...next]
     total.value = result.total ?? items.value.length
     hasNext.value = Boolean(result.hasNext)
     if (!reset && result.hasNext) page.value += 1
@@ -172,43 +254,66 @@ watch(keyword, () => {
   keywordTimer = window.setTimeout(() => void load(true), 400)
 })
 
-function initial(item: ListedComment): string {
-  const name = item.owner?.displayName || item.comment.spec.owner?.displayName || '匿'
-  return name.trim().slice(0, 1).toUpperCase()
+function initial(item: CommentView): string {
+  return item.author.displayName.trim().slice(0, 1).toUpperCase()
 }
 
-function statusLabel(item: ListedComment): string {
-  if (item.comment.spec.hidden) return '已隐藏'
-  if (!item.comment.spec.approved) return '待审核'
+function statusLabel(item: CommentView): string {
+  if (item.hidden) return '已隐藏'
+  if (!item.approved) return '待审核'
   return '已通过'
 }
 
-function statusClass(item: ListedComment): string {
-  if (item.comment.spec.hidden) return 'bg-zinc-100 text-zinc-500'
-  if (!item.comment.spec.approved) return 'bg-amber-50 text-amber-600'
+function statusClass(item: CommentView): string {
+  if (item.hidden) return 'bg-zinc-100 text-zinc-500'
+  if (!item.approved) return 'bg-amber-50 text-amber-600'
   return 'bg-emerald-50 text-emerald-600'
 }
 
-async function patch(item: ListedComment, value: Partial<CommentSpec>): Promise<void> {
+async function patch(item: CommentView, value: Partial<CommentSpec>): Promise<void> {
   try {
-    await updateComment(item.comment, value, settings.config)
-    item.comment.spec = { ...item.comment.spec, ...value }
+    await updateComment({ metadata: { name: item.name }, spec: {} }, value, settings.config)
+    if ('approved' in value) item.approved = Boolean(value.approved)
+    if ('hidden' in value) item.hidden = Boolean(value.hidden)
     showToast('已更新')
   } catch (cause) {
     showFailToast(cause instanceof Error ? cause.message : '更新失败')
   }
 }
 
-async function remove(item: ListedComment): Promise<void> {
+function openReply(item: CommentView): void {
+  replyTarget.value = item
+  replyText.value = ''
+  replyVisible.value = true
+}
+
+async function submitReply(): Promise<void> {
+  const target = replyTarget.value
+  const text = replyText.value.trim()
+  if (!target || !text) return
+  replying.value = true
+  try {
+    await replyComment(target.name, text, settings.config)
+    replyVisible.value = false
+    showToast('已回复')
+  } catch (cause) {
+    showFailToast(cause instanceof Error ? cause.message : '回复失败')
+  } finally {
+    replying.value = false
+  }
+}
+
+async function remove(item: CommentView): Promise<void> {
   try {
     await showConfirmDialog({ title: '删除评论', message: '删除后无法恢复，确定继续吗？', confirmButtonColor: '#dc2626' })
   } catch {
     return
   }
   try {
-    await deleteComment(item.comment.metadata.name, settings.config)
-    items.value = items.value.filter((entry) => entry.comment.metadata.name !== item.comment.metadata.name)
+    await deleteComment(item.name, settings.config)
+    items.value = items.value.filter((entry) => entry.name !== item.name)
     total.value = Math.max(0, total.value - 1)
+    if (detailComment.value?.name === item.name) detailVisible.value = false
     showToast('已删除')
   } catch (cause) {
     showFailToast(cause instanceof Error ? cause.message : '删除失败')
@@ -228,7 +333,7 @@ onBeforeUnmount(() => window.clearTimeout(keywordTimer))
   padding: 0 0.5rem;
   border-radius: 0.5rem;
   font-size: 0.6875rem;
-  color: var(--color-zinc-500, #71717a);
+  color: #71717a;
   transition: background-color 0.15s ease;
 }
 .comment-action:hover {
