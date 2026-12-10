@@ -192,11 +192,12 @@ function describeHttpError(status: number, detail: string): Error {
 
 function readContent(payload: unknown): string {
   const data = payload as {
-    choices?: Array<{ message?: { content?: unknown } }>
+    choices?: Array<{ message?: { content?: unknown }; finish_reason?: string }>
     error?: { message?: string }
     message?: string
   } | null
-  const content = data?.choices?.[0]?.message?.content
+  const choice = data?.choices?.[0]
+  const content = choice?.message?.content
   if (typeof content === 'string' && content.trim()) return content
   if (Array.isArray(content)) {
     const joined = content
@@ -205,7 +206,13 @@ function readContent(payload: unknown): string {
       .trim()
     if (joined) return joined
   }
-  throw new Error('AI 返回内容为空，请检查所选模型是否支持对话接口')
+  // 部分兼容实现把文本放在 content.text 里。
+  const nested = (content as { text?: unknown } | null)?.text
+  if (typeof nested === 'string' && nested.trim()) return nested
+  if (choice?.finish_reason === 'length') {
+    throw new Error('AI 输出被截断（达到最大输出长度），请在设置中调大「最大输出长度」后重试')
+  }
+  throw new Error('AI 返回内容为空，请检查所选模型是否支持对话接口，或在设置中调大最大输出长度后重试')
 }
 
 /** 通过本站服务端代理转发（规避浏览器跨域限制）；代理不可用时返回 null 由调用方直连。 */
@@ -448,6 +455,7 @@ export async function polishArticle(provider: AiProvider, paragraphs: string[], 
           ? '请先通读整篇文章，把握全文主题、语气和上下文，再把下面按顺序标记的段落改写成更自然、更像真人手写的文字。'
           : '请先通读整篇文章，把握全文主题、语气和上下文，再润色下面按顺序标记的段落。',
         '要求：保持每段原意、事实、数字、专有名词与链接不变；修正语病、错别字、标点和冗余表达；注意段与段之间的衔接、指代和用词统一，但不要合并或拆分段落，不要添加新信息；不要输出段号。',
+        '原文中的列表符号（•、-、*、数字序号等）、emoji、@ 用户名、URL 链接和话题标签必须原样保留，不得删除或改写。',
         styleInstructions(options),
         `必须返回 ${paragraphs.length} 个字符串且顺序一致，格式为 JSON：{"texts":["第 1 段润色结果","第 2 段润色结果", ...]}`,
         '',
@@ -468,7 +476,18 @@ export async function polishArticle(provider: AiProvider, paragraphs: string[], 
   if (texts.length !== paragraphs.length || texts.some((text) => !text)) {
     throw new Error(`AI 返回的段落数量不一致（期望 ${paragraphs.length} 段，实际 ${texts.length} 段），文章较长时请精简后重试`)
   }
-  return { texts, total: paragraphs.length }
+  const marked = texts.map((text, index) => preserveListMarker(paragraphs[index], text))
+  return { texts: marked, total: paragraphs.length }
+}
+
+/** 模型偶尔会删掉段首的列表符号，这里按原文补齐，避免润色后列表结构消失。 */
+const LIST_MARKER_PATTERN = /^(\s*(?:[•·▪◦●○]|[-*+]|\d{1,3}[.、)）]|[①-⑳]))\s+/
+
+function preserveListMarker(original: string, polished: string): string {
+  const marker = original.match(LIST_MARKER_PATTERN)?.[1]
+  if (!marker) return polished
+  if (LIST_MARKER_PATTERN.test(polished)) return polished.replace(LIST_MARKER_PATTERN, `${marker} `)
+  return `${marker} ${polished}`
 }
 
 /** 润色单段选中文本。 */
@@ -493,7 +512,7 @@ export async function polishSelection(provider: AiProvider, text: string, option
   })
   const cleaned = raw.trim().replace(/^```[\s\S]*?\n/, '').replace(/```$/, '').trim()
   if (!cleaned) throw new Error('AI 没有返回润色结果，请重试')
-  return cleaned
+  return preserveListMarker(text, cleaned)
 }
 
 /** 基于光标前文或选中段落续写一段。 */
@@ -560,24 +579,33 @@ export async function checkParagraphs(
     }
     const base = offset - chunk.length
     const labeled = chunk.map((text, order) => `${base + order + 1}. ${text}`).join('\n')
-    const raw = await chatCompletion(provider, [
-      { role: 'system', content: '你是中文校对编辑。只输出 JSON，不要输出解释。' },
-      {
-        role: 'user',
-        content: [
-          '请检查下面编号段落中的错别字、标点误用、语法错误和明显语境用词错误。',
-          '只报告确定的问题，不要做润色或改写；没有问题时返回 {"issues":[]}。',
-          'index 为段号（从 1 开始）；original 必须是该段中能精确匹配的连续片段，尽量短；suggestion 为修改后的片段。',
-          '返回格式：{"issues":[{"index":1,"original":"错误片段","suggestion":"修改片段","reason":"简要原因"}]}',
-          '',
-          labeled,
-        ].join('\n'),
-      },
-    ], {
-      temperature: 0.1,
-      maxTokens: options.maxTokens ?? 800,
-      signal: options.signal,
-    })
+    const prompt = [
+      '请检查下面编号段落中的错别字、标点误用、语法错误和明显语境用词错误。',
+      '只报告确定的问题，不要做润色或改写；没有问题时返回 {"issues":[]}。',
+      'index 为段号（从 1 开始）；original 必须是该段中能精确匹配的连续片段，尽量短；suggestion 为修改后的片段。',
+      '返回格式：{"issues":[{"index":1,"original":"错误片段","suggestion":"修改片段","reason":"简要原因"}]}',
+      '',
+      labeled,
+    ].join('\n')
+    let raw = ''
+    let attempt = 0
+    while (!raw) {
+      try {
+        raw = await chatCompletion(provider, [
+          { role: 'system', content: '你是中文校对编辑。只输出 JSON，不要输出解释。' },
+          { role: 'user', content: prompt },
+        ], {
+          temperature: 0.1,
+          // 推理型模型可能把预算耗在思考上导致正文为空，失败时放大输出长度重试一次。
+          maxTokens: Math.min(8192, (options.maxTokens ?? 800) * (attempt + 1)),
+          signal: options.signal,
+        })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : ''
+        if (attempt >= 1 || !message.includes('返回内容为空')) throw error
+        attempt += 1
+      }
+    }
     const parsed = extractJson(raw)
     const record = (parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}) as Record<string, unknown>
     const list = Array.isArray(record.issues) ? record.issues : []

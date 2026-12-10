@@ -132,7 +132,7 @@
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { EditorContent, useEditor } from '@tiptap/vue-3'
-import type { Editor } from '@tiptap/core'
+import type { Editor, JSONContent } from '@tiptap/core'
 import type { Mark } from '@tiptap/pm/model'
 import StarterKit from '@tiptap/starter-kit'
 import TextStyle from '@tiptap/extension-text-style'
@@ -498,6 +498,7 @@ const editor = useEditor({
     if (!draft.value) return
     const { from, to } = instance.state.selection
     draft.value.cursor = { from, to }
+    if (showAi.value) syncAiSelection(from, to)
     if (painterArmed && from !== to) applyPainterMarks(instance)
     else updateSlash(instance)
     scheduleSave(false)
@@ -1039,14 +1040,25 @@ const showAi = ref(false)
 const aiSelectionText = ref('')
 const aiSelection = reactive({ from: 0, to: 0 })
 
-/** 打开面板时冻结选区：弹窗打开后编辑器失去焦点，但仍可用原位置替换。 */
+/** 记录当前选区，供 AI 助手作为选文润色/续写的输入。 */
+function syncAiSelection(from: number, to: number): void {
+  const instance = editor.value
+  if (!instance) return
+  aiSelection.from = from
+  aiSelection.to = to
+  aiSelectionText.value = from === to ? '' : instance.state.doc.textBetween(from, to, '\n\n')
+}
+
+/** 打开悬浮助手时同步一次选区：面板不再遮挡编辑器，之后可继续选中文字。 */
 function openAi(): void {
+  if (showAi.value) {
+    showAi.value = false
+    return
+  }
   const instance = editor.value
   if (instance) {
     const { from, to } = instance.state.selection
-    aiSelection.from = from
-    aiSelection.to = to
-    aiSelectionText.value = from === to ? '' : instance.state.doc.textBetween(from, to, '\n\n')
+    syncAiSelection(from, to)
   }
   void loadTaxonomies()
   showAi.value = true
@@ -1068,14 +1080,14 @@ const aiContextText = computed(() => {
   return instance.state.doc.textBetween(0, end, '\n\n')
 })
 
-interface AiTextBlock { from: number; to: number; text: string }
+interface AiTextBlock { from: number; to: number; text: string; index: number }
 
 /** 收集仅由文字组成的段落/标题；含图片等非文字节点的块跳过，避免润色时丢失内容。 */
 function collectAiBlocks(): AiTextBlock[] {
   const instance = editor.value
   const blocks: AiTextBlock[] = []
   if (!instance) return blocks
-  instance.state.doc.forEach((node, offset) => {
+  instance.state.doc.forEach((node, offset, index) => {
     if (node.type.name !== 'paragraph' && node.type.name !== 'heading') return
     let textOnly = true
     node.content.forEach((child) => {
@@ -1084,7 +1096,7 @@ function collectAiBlocks(): AiTextBlock[] {
     if (!textOnly) return
     const text = node.textContent.trim()
     if (!text) return
-    blocks.push({ from: offset + 1, to: offset + node.nodeSize - 1, text })
+    blocks.push({ from: offset + 1, to: offset + node.nodeSize - 1, text, index })
   })
   return blocks
 }
@@ -1141,19 +1153,28 @@ function applyAiParagraphs(texts: string[]): void {
   onDirty()
 }
 
-/** 把全文润色结果追加到文章末尾：先空一行，再逐段插入，原文保持不变。 */
+/** 把全文润色结果追加到文章末尾：复制整篇结构（列表、图片、视频等保留），只替换纯文字段落。 */
 function insertPolishedAtEnd(texts: string[]): void {
   const instance = editor.value
   if (!instance) return
-  const paragraphs = texts
-    .map((text) => text.replace(/\s*\r?\n+\s*/g, ' ').trim())
-    .filter(Boolean)
-    .map((text) => ({ type: 'paragraph', content: [{ type: 'text', text }] }))
-  if (!paragraphs.length) return
+  const blocks = collectAiBlocks()
+  if (blocks.length !== texts.length) {
+    showFailToast('正文在生成期间发生了变化，请重新生成润色结果')
+    return
+  }
+  const doc = instance.getJSON()
+  const clones = JSON.parse(JSON.stringify(doc.content ?? [])) as JSONContent[]
+  for (let i = 0; i < blocks.length; i += 1) {
+    const text = texts[i].replace(/\s*\r?\n+\s*/g, ' ').trim()
+    const node = clones[blocks[i].index]
+    if (!node) continue
+    node.content = text ? [{ type: 'text', text }] : []
+  }
+  if (!clones.length) return
   const size = instance.state.doc.content.size
   instance.chain().focus().insertContentAt(size, [
     { type: 'paragraph' },
-    ...paragraphs,
+    ...clones,
   ]).run()
   onDirty()
 }
