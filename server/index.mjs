@@ -626,6 +626,87 @@ async function handleAiChat(req, res) {
   }
 }
 
+/** AI 模型列表代理：密钥可能只保存在服务器，部分供应商也不允许浏览器跨域。 */
+async function handleAiModels(req, res) {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: 'method_not_allowed' })
+    return
+  }
+  const body = await readJson(req, 256 * 1024)
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    sendJson(res, 400, { error: 'invalid_body', message: '请求体必须是 JSON 对象' })
+    return
+  }
+  let baseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : ''
+  let apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : ''
+  const providerId = typeof body.providerId === 'string' ? body.providerId.trim().slice(0, 64) : ''
+  if (providerId) {
+    const owner = aiOwnerFrom(body.owner)
+    if (!owner) {
+      sendJson(res, 400, { error: 'invalid_owner', message: '账号标识无效，请重新登录' })
+      return
+    }
+    const row = selectAiProvider.get(owner, providerId)
+    if (!row) {
+      sendJson(res, 404, { error: 'provider_not_found', message: '服务器上没有该 AI 供应商配置，请在设置中重新保存' })
+      return
+    }
+    let config = {}
+    try {
+      config = readAiProviderConfig(row)
+    } catch {
+      sendJson(res, 500, { error: 'provider_unreadable', message: 'AI 供应商配置无法解密，请重新保存' })
+      return
+    }
+    baseUrl = typeof config.baseUrl === 'string' ? config.baseUrl : ''
+    apiKey = typeof config.apiKey === 'string' ? config.apiKey : ''
+  }
+  if (!baseUrl || !apiKey) {
+    sendJson(res, 400, { error: 'invalid_request', message: '缺少 baseUrl 或 apiKey' })
+    return
+  }
+  let upstreamUrl
+  try {
+    upstreamUrl = new URL(baseUrl)
+  } catch {
+    sendJson(res, 400, { error: 'invalid_base_url', message: 'AI 接口地址格式不正确' })
+    return
+  }
+  if (upstreamUrl.protocol !== 'https:' && upstreamUrl.protocol !== 'http:') {
+    sendJson(res, 400, { error: 'invalid_base_url', message: 'AI 接口地址仅支持 HTTP 或 HTTPS' })
+    return
+  }
+  if (!AI_PROXY_HOSTS.has(upstreamUrl.hostname.toLowerCase())) {
+    sendJson(res, 403, {
+      error: 'host_not_allowed',
+      message: '该供应商不在服务端代理白名单中，可通过 AI_PROXY_HOSTS 环境变量添加域名',
+    })
+    return
+  }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 20_000)
+  try {
+    const upstream = await fetch(`${baseUrl.replace(/\/+$/, '')}/models`, {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${apiKey}` },
+      signal: controller.signal,
+    })
+    const text = await upstream.text()
+    res.writeHead(upstream.status, {
+      'Content-Type': upstream.headers.get('content-type') ?? 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    })
+    res.end(text)
+  } catch (error) {
+    sendJson(res, 502, {
+      error: 'ai_upstream_failed',
+      message: error instanceof Error ? error.message : 'AI 模型列表请求失败',
+    })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** 按用户名查询已绑定的站点域名，用于登录时判断是否需要进入首次配置页。 */
 function handleAccountLookup(req, res, searchParams) {
   if (req.method !== 'GET') {
@@ -807,6 +888,10 @@ const server = createServer((req, res) => {
         if (segments.length === 3 && segments[1] === 'ai' && segments[2] === 'chat') {
           if (!rateLimit(req, res, 'ai', 40)) return
           return handleAiChat(req, res)
+        }
+        if (segments.length === 3 && segments[1] === 'ai' && segments[2] === 'models') {
+          if (!rateLimit(req, res, 'ai-models', 30)) return
+          return handleAiModels(req, res)
         }
         if (segments.length === 3 && segments[1] === 'ai' && segments[2] === 'providers') {
           if (!rateLimit(req, res, 'ai-providers', 60)) return

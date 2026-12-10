@@ -54,15 +54,15 @@
             <button type="button" class="action-card" :disabled="!canRun" @click="runPolishSelection(false)">
               <span class="action-icon"><PenLine :size="16" /></span>
               <span class="flex-1 text-left">
-                <span class="block text-xs font-medium text-zinc-800">选段润色</span>
-                <span class="mt-0.5 block text-[11px] text-zinc-400">{{ selectionText.trim() ? `已选中 ${selectionText.trim().length} 字` : '请先在正文中选中一段文字' }}</span>
+                <span class="block text-xs font-medium text-zinc-800">选文润色</span>
+                <span class="mt-0.5 block text-[11px] text-zinc-400">{{ selectionText.trim() ? `已选中 ${selectionText.trim().length} 字` : '请先在正文中选中需要润色的文字' }}</span>
               </span>
             </button>
             <button type="button" class="action-card" :disabled="!canRun || !paragraphs.length" @click="runPolishAll(false)">
               <span class="action-icon"><Wand2 :size="16" /></span>
               <span class="flex-1 text-left">
                 <span class="block text-xs font-medium text-zinc-800">全文润色</span>
-                <span class="mt-0.5 block text-[11px] text-zinc-400">按段落润色整篇（{{ paragraphs.length }} 段），保留结构与配图</span>
+                <span class="mt-0.5 block text-[11px] text-zinc-400">通篇润色（{{ paragraphs.length }} 段），结合全文语境，保留结构与配图</span>
               </span>
             </button>
             <button type="button" class="action-card" :disabled="!canRun" @click="runHumanize">
@@ -83,7 +83,7 @@
               <span class="action-icon"><Type :size="16" /></span>
               <span class="flex-1 text-left">
                 <span class="block text-xs font-medium text-zinc-800">生成标题</span>
-                <span class="mt-0.5 block text-[11px] text-zinc-400">生成 5 个候选标题，点击即可替换当前标题</span>
+                <span class="mt-0.5 block text-[11px] text-zinc-400">按生活、情感、故事等类型生成 5 个标题，点击即可替换</span>
               </span>
             </button>
             <button type="button" class="action-card" :disabled="!canRun" @click="runTaxonomy">
@@ -129,14 +129,22 @@
         <div v-else-if="action === 'polish-all'">
           <div v-if="loading" class="py-8 text-center text-xs text-zinc-400">
             <van-loading size="20" />
-            <p class="mt-2">{{ humanizeMode ? '正在改写' : '正在润色' }}第 {{ progress.done }} / {{ progress.total }} 段…</p>
+            <p class="mt-2">正在结合全文{{ humanizeMode ? '改写' : '润色' }}（共 {{ paragraphs.length }} 段）…</p>
           </div>
           <template v-else>
-            <p class="text-xs leading-5 text-zinc-600">已生成 {{ polishResult.length }} 段{{ humanizeMode ? '改写' : '润色' }}结果。</p>
-            <p class="mt-1 text-[11px] leading-5 text-zinc-400">应用后可撤销（Ctrl+Z）；配图、代码块等非文字内容不会改动，段落内加粗、链接等行内样式会以纯文本重写。</p>
+            <p class="text-xs leading-5 text-zinc-600">已生成 {{ polishResult.length }} 段{{ humanizeMode ? '改写' : '润色' }}结果：</p>
+            <div class="result-box mt-2 max-h-64 overflow-y-auto whitespace-pre-wrap">{{ polishedPreview }}</div>
+            <label class="mt-3 flex items-center justify-between gap-3 rounded-xl border border-zinc-100 bg-zinc-50 px-3 py-2.5">
+              <span class="min-w-0">
+                <span class="block text-xs font-medium text-zinc-700">插入到文末</span>
+                <span class="mt-0.5 block text-[11px] text-zinc-400">不替换原文，在文章最后空一行插入润色结果</span>
+              </span>
+              <van-switch :model-value="insertToEnd" size="18px" @update:model-value="(value: boolean) => insertToEnd = value" />
+            </label>
+            <p class="mt-2 text-[11px] leading-5 text-zinc-400">{{ insertToEnd ? '原文保持不变，润色结果会追加到文章末尾。' : '应用到正文后可撤销（Ctrl+Z）；配图、代码块等非文字内容不会改动，段落内加粗、链接等行内样式会以纯文本重写。' }}</p>
             <div class="mt-4 flex gap-2">
               <button type="button" class="secondary-action flex-1" @click="runPolishAll(humanizeMode)"><RefreshCw :size="14" /> 重新生成</button>
-              <button type="button" class="primary-action flex-1" @click="applyParagraphs"><Check :size="14" /> 应用到正文</button>
+              <button type="button" class="primary-action flex-1" @click="applyParagraphs"><Check :size="14" /> {{ insertToEnd ? '插入到文末' : '应用到正文' }}</button>
             </div>
           </template>
         </div>
@@ -176,15 +184,31 @@
 
         <!-- 标题生成 -->
         <div v-else-if="action === 'titles'">
+          <div class="mb-3 flex flex-wrap gap-1.5">
+            <button
+              v-for="style in titleStyles"
+              :key="style.value"
+              type="button"
+              class="chip"
+              :class="{ 'chip-active': titleStyle === style.value }"
+              :disabled="loading"
+              @click="changeTitleStyle(style.value)"
+            >{{ style.label }}</button>
+          </div>
           <div v-if="loading" class="py-8 text-center text-xs text-zinc-400">
-            <van-loading size="20" /> <span class="ml-2">正在生成标题…</span>
+            <van-loading size="20" /> <span class="ml-2">正在按「{{ titleStyleLabel }}」生成标题…</span>
           </div>
-          <div v-else class="grid gap-2">
-            <button v-for="title in titles" :key="title" type="button" class="title-item" @click="chooseTitle(title)">
-              <span class="flex-1 text-left">{{ title }}</span>
-              <Check :size="14" class="shrink-0 text-zinc-300" />
+          <template v-else>
+            <div class="grid gap-2">
+              <button v-for="title in titles" :key="title" type="button" class="title-item" @click="chooseTitle(title)">
+                <span class="flex-1 text-left">{{ title }}</span>
+                <Check :size="14" class="shrink-0 text-zinc-300" />
+              </button>
+            </div>
+            <button type="button" class="secondary-action mt-3 w-full" @click="runTitles">
+              <RefreshCw :size="14" /> 换一批
             </button>
-          </div>
+          </template>
         </div>
 
         <!-- 分类与标签 -->
@@ -251,14 +275,16 @@ import { showFailToast, showSuccessToast } from 'vant'
 import { Check, Feather, PenLine, RefreshCw, ScanSearch, Sparkles, Tags, Type, Wand2, X } from 'lucide-vue-next'
 import { useAiStore } from '../stores/ai'
 import {
+  TITLE_STYLES,
   checkParagraphs,
   continueWriting,
   generateTitles,
-  polishParagraphs,
+  polishArticle,
   polishSelection,
   suggestTaxonomies,
   type ParagraphIssue,
   type TaxonomySuggestion,
+  type TitleStyle,
 } from '../lib/ai'
 
 const props = defineProps<{
@@ -277,6 +303,7 @@ const emit = defineEmits<{
   'update:show': [value: boolean]
   'apply-selection': [text: string]
   'apply-paragraphs': [texts: string[]]
+  'insert-polished': [texts: string[]]
   'insert-text': [text: string]
   'apply-fixes': [issues: ParagraphIssue[]]
   'fill-title': [title: string]
@@ -291,8 +318,16 @@ const error = ref('')
 const humanizeMode = ref(false)
 const selectionResult = ref('')
 const polishResult = ref<string[]>([])
+/** 全文润色结果预览：按段落空行拼接 */
+const polishedPreview = computed(() => polishResult.value.join('\n\n'))
+/** 全文润色是否改为追加到文末（默认关闭，即原位替换） */
+const insertToEnd = ref(false)
 const continuation = ref('')
 const titles = ref<string[]>([])
+/** 标题生成类型：默认生活类，可在结果页切换后重新生成。 */
+const titleStyle = ref<TitleStyle>('life')
+const titleStyles = TITLE_STYLES
+const titleStyleLabel = computed(() => TITLE_STYLES.find((item) => item.value === titleStyle.value)?.label ?? '生活类')
 const issues = ref<ParagraphIssue[]>([])
 const selectedIssues = ref(new Set<number>())
 const suggestions = ref<TaxonomySuggestion>({ categories: [], tags: [] })
@@ -445,18 +480,12 @@ async function runPolishAll(humanize: boolean): Promise<void> {
   loading.value = true
   error.value = ''
   polishResult.value = []
-  progress.done = 0
-  progress.total = props.paragraphs.length
   const signal = startRequest()
   try {
-    const result = await polishParagraphs(providerOrThrow(), props.paragraphs, {
+    const result = await polishArticle(providerOrThrow(), props.paragraphs, {
       ...styleOptions(),
       humanize,
       signal,
-      onProgress: (done, total) => {
-        progress.done = done
-        progress.total = total
-      },
     })
     polishResult.value = result.texts
   } catch (caught) {
@@ -520,6 +549,7 @@ async function runTitles(): Promise<void> {
     }, {
       temperature: Math.max(0.6, ai.settings.temperature),
       maxTokens: Math.min(ai.settings.maxTokens, 800),
+      style: titleStyle.value,
       signal,
     })
   } catch (caught) {
@@ -569,8 +599,13 @@ function applySelection(): void {
 
 function applyParagraphs(): void {
   if (!polishResult.value.length) return
-  emit('apply-paragraphs', polishResult.value)
-  showSuccessToast('已应用到正文，可撤销还原')
+  if (insertToEnd.value) {
+    emit('insert-polished', polishResult.value)
+    showSuccessToast('已在文末插入润色结果，原文保持不变')
+  } else {
+    emit('apply-paragraphs', polishResult.value)
+    showSuccessToast('已应用到正文，可撤销还原')
+  }
   close()
 }
 
@@ -600,6 +635,13 @@ function chooseTitle(title: string): void {
   emit('fill-title', title)
   showSuccessToast('已填充标题')
   close()
+}
+
+/** 切换标题类型后立即按新类型重新生成。 */
+function changeTitleStyle(style: TitleStyle): void {
+  if (loading.value || titleStyle.value === style) return
+  titleStyle.value = style
+  void runTitles()
 }
 
 function isExistingCategory(name: string): boolean {

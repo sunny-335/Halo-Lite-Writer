@@ -119,6 +119,7 @@
       :tags="tags.map((item) => item.spec.displayName)"
       @apply-selection="applyAiSelection"
       @apply-paragraphs="applyAiParagraphs"
+      @insert-polished="insertPolishedAtEnd"
       @insert-text="insertAiText"
       @apply-fixes="applyAiFixes"
       @fill-title="fillAiTitle"
@@ -1137,6 +1138,23 @@ function applyAiParagraphs(texts: string[]): void {
     chain.insertContentAt({ from: blocks[index].from, to: blocks[index].to }, { type: 'text', text })
   }
   chain.run()
+  onDirty()
+}
+
+/** 把全文润色结果追加到文章末尾：先空一行，再逐段插入，原文保持不变。 */
+function insertPolishedAtEnd(texts: string[]): void {
+  const instance = editor.value
+  if (!instance) return
+  const paragraphs = texts
+    .map((text) => text.replace(/\s*\r?\n+\s*/g, ' ').trim())
+    .filter(Boolean)
+    .map((text) => ({ type: 'paragraph', content: [{ type: 'text', text }] }))
+  if (!paragraphs.length) return
+  const size = instance.state.doc.content.size
+  instance.chain().focus().insertContentAt(size, [
+    { type: 'paragraph' },
+    ...paragraphs,
+  ]).run()
   onDirty()
 }
 

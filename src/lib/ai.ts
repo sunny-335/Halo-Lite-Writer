@@ -289,6 +289,69 @@ export async function testAiProvider(provider: AiProvider): Promise<string> {
   ], { temperature: 0, maxTokens: 16 })
 }
 
+/**
+ * 读取供应商的可用模型列表（OpenAI 兼容的 /models 接口）。
+ * 优先走本地服务器代理（密钥只存在服务器时也能用，且不受跨域限制），
+ * 代理不可用时退回浏览器直连。
+ */
+export async function fetchProviderModels(provider: AiProvider): Promise<string[]> {
+  if (!provider.baseUrl.trim()) throw new Error('请先填写接口地址')
+  const apiKey = provider.apiKey.trim()
+  const serverProvider = Boolean(provider.hasKey && !apiKey)
+  const owner = serverProvider ? currentAiOwner() : null
+  if (serverProvider && !owner) throw new Error('登录状态已失效，请重新登录后再获取模型')
+
+  let proxyError: Error | null = null
+  try {
+    const response = await fetch('/app-api/ai/models', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(serverProvider
+        ? { owner, providerId: provider.id }
+        : { baseUrl: provider.baseUrl, apiKey }),
+    })
+    if (response.ok) return extractModelIds(await response.json().catch(() => null))
+    const body = await response.clone().json().catch(() => null) as { error?: string; message?: string } | null
+    // 代理未部署（静态部署）或域名不在白名单时才退回直连，其它错误直接提示。
+    const canFallback = response.status === 404 || response.status === 405
+      || (response.status === 403 && body?.error === 'host_not_allowed')
+    if (!canFallback) proxyError = new Error(body?.message ?? '读取模型列表失败，请检查接口地址与密钥')
+  } catch {
+    // 网络异常时尝试直连
+  }
+  if (proxyError) throw proxyError
+  if (serverProvider) throw new Error('本地服务器未启用 AI 代理，无法读取已保存密钥对应的模型列表')
+
+  const response = await fetch(`${provider.baseUrl.replace(/\/+$/, '')}/models`, {
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+  }).catch(() => null)
+  if (!response) throw new Error('无法获取模型列表（浏览器直连可能被跨域拦截），可手动输入模型名称')
+  if (!response.ok) {
+    throw new Error(response.status === 401 || response.status === 403
+      ? '读取模型列表失败：API Key 无效或没有权限'
+      : `读取模型列表失败（${response.status}）`)
+  }
+  return extractModelIds(await response.json().catch(() => null))
+}
+
+function extractModelIds(payload: unknown): string[] {
+  if (!payload || typeof payload !== 'object') return []
+  const record = payload as Record<string, unknown>
+  const list = Array.isArray(record.data)
+    ? record.data
+    : Array.isArray(record.models) ? record.models : []
+  const ids = list.map((item) => {
+    if (typeof item === 'string') return item.trim()
+    if (item && typeof item === 'object') {
+      const entry = item as Record<string, unknown>
+      const id = entry.id ?? entry.name ?? entry.model
+      return typeof id === 'string' ? id.trim() : ''
+    }
+    return ''
+  }).filter(Boolean)
+  return [...new Set(ids)].slice(0, 200)
+}
+
 /** 从模型输出里提取 JSON，兼容 ```json 代码块与前后说明文字。 */
 export function extractJson(raw: string): unknown {
   const text = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim()
@@ -365,56 +428,47 @@ export interface PolishResult {
 }
 
 /**
- * 分段润色：每批最多 12 段 / 3200 字，要求模型按相同数量返回，
- * 保留段落结构与段落顺序，适用于全文润色。
+ * 全文润色：把整篇文章一次性交给模型，要求结合全文语境润色。
+ * 仍按段落一一返回，保证可以原位替换；配图等非文字节点不受影响。
  */
-export async function polishParagraphs(provider: AiProvider, paragraphs: string[], options: PolishOptions = {}): Promise<PolishResult> {
-  const result: string[] = []
-  let index = 0
-  while (index < paragraphs.length) {
-    const chunk: string[] = []
-    let chars = 0
-    while (index < paragraphs.length && chunk.length < 12) {
-      const next = paragraphs[index]
-      if (chunk.length && chars + next.length > 3200) break
-      chunk.push(next)
-      chars += next.length
-      index += 1
-    }
-    const labeled = chunk.map((text, order) => `${order + 1}. ${text}`).join('\n')
-    const raw = await chatCompletion(provider, [
-      { role: 'system', content: POLISH_SYSTEM },
-      {
-        role: 'user',
-        content: [
-          options.humanize
-            ? '请把下面按顺序排列的段落改写成更自然、更像真人手写的文字。'
-            : '请润色下面按顺序排列的段落。',
-          '要求：保持每段原意、事实、数字、专有名词与链接不变；修正语病、错别字、标点和冗余表达；不要合并或拆分段落，不要添加新信息；不要输出序号。',
-          styleInstructions(options),
-          `必须返回 ${chunk.length} 个字符串，格式为 JSON：{"texts":["第一段润色结果","第二段润色结果", ...]}`,
-          '',
-          labeled,
-        ].filter(Boolean).join('\n'),
-      },
-    ], {
-      temperature: options.temperature ?? 0.5,
-      maxTokens: options.maxTokens,
-      signal: options.signal,
-    })
+export async function polishArticle(provider: AiProvider, paragraphs: string[], options: PolishOptions = {}): Promise<PolishResult> {
+  if (!paragraphs.length) return { texts: [], total: 0 }
+  const labeled = paragraphs
+    .map((text, order) => `【第 ${order + 1} 段】${text}`)
+    .join('\n\n')
+  // 输出长度与正文相当，按字数估算实际所需 token，避免长文被截断（上限 8192）。
+  const chars = paragraphs.reduce((sum, text) => sum + text.length, 0)
+  const maxTokens = Math.min(8192, Math.max(options.maxTokens ?? 2048, Math.ceil(chars * 1.3) + 512))
+  const raw = await chatCompletion(provider, [
+    { role: 'system', content: POLISH_SYSTEM },
+    {
+      role: 'user',
+      content: [
+        options.humanize
+          ? '请先通读整篇文章，把握全文主题、语气和上下文，再把下面按顺序标记的段落改写成更自然、更像真人手写的文字。'
+          : '请先通读整篇文章，把握全文主题、语气和上下文，再润色下面按顺序标记的段落。',
+        '要求：保持每段原意、事实、数字、专有名词与链接不变；修正语病、错别字、标点和冗余表达；注意段与段之间的衔接、指代和用词统一，但不要合并或拆分段落，不要添加新信息；不要输出段号。',
+        styleInstructions(options),
+        `必须返回 ${paragraphs.length} 个字符串且顺序一致，格式为 JSON：{"texts":["第 1 段润色结果","第 2 段润色结果", ...]}`,
+        '',
+        labeled,
+      ].filter(Boolean).join('\n'),
+    },
+  ], {
+    temperature: options.temperature ?? 0.5,
+    maxTokens,
+    signal: options.signal,
+  })
 
-    const parsed = extractJson(raw)
-    const list = Array.isArray(parsed)
-      ? parsed
-      : (parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>).texts : undefined)
-    const texts = toStringArray(list)
-    if (texts.length !== chunk.length || texts.some((text) => !text)) {
-      throw new Error(`AI 返回的段落数量不一致（期望 ${chunk.length}，实际 ${texts.length}），请重试`)
-    }
-    result.push(...texts)
-    options.onProgress?.(result.length, paragraphs.length)
+  const parsed = extractJson(raw)
+  const list = Array.isArray(parsed)
+    ? parsed
+    : (parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>).texts : undefined)
+  const texts = toStringArray(list)
+  if (texts.length !== paragraphs.length || texts.some((text) => !text)) {
+    throw new Error(`AI 返回的段落数量不一致（期望 ${paragraphs.length} 段，实际 ${texts.length} 段），文章较长时请精简后重试`)
   }
-  return { texts: result, total: paragraphs.length }
+  return { texts, total: paragraphs.length }
 }
 
 /** 润色单段选中文本。 */
@@ -549,30 +603,79 @@ export async function checkParagraphs(
   return issues
 }
 
-/** 生成多个标题，默认 5 个。 */
+/** 标题生成类型：不同体裁决定措辞与切入角度，默认生活类。 */
+export type TitleStyle = 'life' | 'emotion' | 'story' | 'opinion' | 'knowledge' | 'news' | 'humor'
+
+export const TITLE_STYLES: Array<{ value: TitleStyle; label: string; guide: string }> = [
+  {
+    value: 'life',
+    label: '生活类',
+    guide: '像个人博客或朋友圈的生活记录：第一人称、口语化，围绕文中真实发生的小事、人物和细节，不用新闻标题或口号式表达。',
+  },
+  {
+    value: 'emotion',
+    label: '情感类',
+    guide: '突出人物关系和情绪感受，能让有类似经历的人产生共鸣，但不要煽情、夸张或强行升华。',
+  },
+  {
+    value: 'story',
+    label: '故事类',
+    guide: '强调情节与转折，带一点悬念或画面感，但不要编造正文里没有的情节，也不要标题党。',
+  },
+  {
+    value: 'opinion',
+    label: '观点类',
+    guide: '提炼文章真正想表达的观点或立场，冷静克制，必须建立在正文已有的事实与论述之上。',
+  },
+  {
+    value: 'knowledge',
+    label: '干货类',
+    guide: '突出实用信息，让读者一眼看出能学到什么方法或经验，但不要夸大效果。',
+  },
+  {
+    value: 'news',
+    label: '资讯类',
+    guide: '客观概括事件、时间与影响，接近新闻报道的口吻，避免主观评论和情绪化用词。',
+  },
+  {
+    value: 'humor',
+    label: '幽默类',
+    guide: '轻松俏皮、有生活化的幽默感，可以自嘲或反差，但不低俗、不夸大、不脱离正文。',
+  },
+]
+
+export interface TitleOptions extends PolishOptions {
+  count?: number
+  style?: TitleStyle
+}
+
+/** 生成多个标题，默认 5 个、生活类风格。 */
 export async function generateTitles(
   provider: AiProvider,
   input: { title: string; content: string },
-  options: PolishOptions & { count?: number } = {},
+  options: TitleOptions = {},
 ): Promise<string[]> {
   const count = options.count ?? 5
+  const style = TITLE_STYLES.find((item) => item.value === (options.style ?? 'life')) ?? TITLE_STYLES[0]
   const raw = await chatCompletion(provider, [
     { role: 'system', content: '你是熟悉中文互联网表达的内容编辑。只输出 JSON，不要输出解释。' },
     {
       role: 'user',
       content: [
-        `请根据下面的文章内容生成 ${count} 个中文标题。`,
-        '要求：准确概括内容、不使用夸张标题党、长度 15-30 字、角度各不相同、不要带序号和引号。',
+        `请先通读正文，判断文章真正在讲什么（人物、事件、场景、观点），再据此拟 ${count} 个「${style.label}」标题。`,
+        `风格要求：${style.guide}`,
+        '硬性要求：每个标题都必须能在正文中找到对应的人物、事件或细节，不能写成与正文无关的通用标题；不要虚构正文没有的信息；不要夸张标题党，不要带序号、引号或 # 号。',
+        '长度 12-28 字，各个标题的角度要明显不同。',
         `返回格式：{"titles":["标题1","标题2", ...]}，数量必须为 ${count}。`,
         '',
         `原标题：${input.title || '（未填写）'}`,
-        '正文节选：',
-        input.content.slice(0, 1600),
+        '正文：',
+        input.content.slice(0, 2600),
       ].join('\n'),
     },
   ], {
     temperature: options.temperature ?? 0.8,
-    maxTokens: options.maxTokens ?? 600,
+    maxTokens: options.maxTokens ?? 800,
     signal: options.signal,
   })
   const parsed = extractJson(raw)
