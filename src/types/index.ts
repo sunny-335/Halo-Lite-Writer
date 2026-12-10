@@ -80,6 +80,38 @@ export type ShortcutMap = Record<ShortcutAction, string>
 /** 列表加载方式：点击「加载更多」或下滑自动加载，全局生效。 */
 export type LoadMode = 'click' | 'scroll'
 
+/** AI 供应商种类：内置平台预设 + 自定义供应商。 */
+export type AiProviderKind =
+  | 'mimo' | 'deepseek' | 'dashscope' | 'openai' | 'moonshot' | 'siliconflow'
+  | 'bigmodel' | 'qianfan' | 'volcengine' | 'minimax' | 'tokenhub' | 'spark'
+  | 'stepfun' | 'ling' | 'intern' | 'custom'
+
+export interface AiProvider {
+  id: string
+  name: string
+  kind: AiProviderKind
+  /** OpenAI 兼容接口地址，例如 https://api.deepseek.com/v1 */
+  baseUrl: string
+  apiKey: string
+  model: string
+  /** 可选模型候选，来自预设或手动补充 */
+  models: string[]
+  /** 密钥已保存在本地服务器（浏览器不回传密钥，聊天由服务器直接发起） */
+  hasKey?: boolean
+}
+
+export interface AiSettings {
+  enabled: boolean
+  activeProviderId: string
+  providers: AiProvider[]
+  temperature: number
+  maxTokens: number
+  /** 润色时保留作者原有语气、用词与句法（默认开启） */
+  keepVoice: boolean
+  /** 改写时去除机械感、套话与过度排比（默认开启） */
+  deAi: boolean
+}
+
 export interface HaloSettings {
   siteUrl: string
   token: string

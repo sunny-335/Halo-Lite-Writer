@@ -116,6 +116,8 @@
           </div>
         </section>
 
+        <AiSettingsCard />
+
         <section class="settings-card">
           <div class="mb-5 flex items-start gap-3">
             <span class="settings-icon"><KeyRound :size="19" /></span>
@@ -165,6 +167,7 @@ import { DEFAULT_SHORTCUTS, SHORTCUT_DEFINITIONS, shortcutFromEvent } from '../l
 import { fetchLatestVersion, isNewerVersion } from '../lib/update'
 import PatDialog from '../components/PatDialog.vue'
 import UpdateGuide from '../components/UpdateGuide.vue'
+import AiSettingsCard from '../components/AiSettingsCard.vue'
 import { useAuthStore } from '../stores/auth'
 import { useSettingsStore } from '../stores/settings'
 import { useThemeStore, type ThemeMode, dialogConfirmColor } from '../stores/theme'

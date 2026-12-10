@@ -7,6 +7,8 @@ export {}
 /* prettier-ignore */
 declare module 'vue' {
   export interface GlobalComponents {
+    AiAssistant: typeof import('./components/AiAssistant.vue')['default']
+    AiSettingsCard: typeof import('./components/AiSettingsCard.vue')['default']
     AttachmentLibrary: typeof import('./components/AttachmentLibrary.vue')['default']
     BlockHandle: typeof import('./components/BlockHandle.vue')['default']
     ColorPalette: typeof import('./components/ColorPalette.vue')['default']

@@ -79,7 +79,10 @@ async function pushOnce(): Promise<void> {
   const active = session
   if (!active) return
   const index = readIndex(active.fingerprint)
-  const drafts = await db.drafts.toArray()
+  const owner = currentAccountOwner()
+  // 只推送当前账号的草稿：其它账号的草稿留在本机，避免被加密后写到当前账号名下。
+  const drafts = (await db.drafts.toArray())
+    .filter((draft) => !draft.owner || draft.owner === owner)
   const items: AccountItem[] = []
   const nextIndex: PushIndex = { configStamp: index.configStamp, drafts: { ...index.drafts } }
 

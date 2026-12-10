@@ -23,6 +23,30 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+function baseDraft(): Draft {
+  return {
+    id: '12345678-1234-1234-1234-123456789012',
+    postName: 'writer-test',
+    title: '测试文章',
+    slug: '',
+    html: '<p>正文</p>',
+    json: { type: 'doc' },
+    categories: ['notes'],
+    tags: ['halo'],
+    cover: '',
+    pinned: false,
+    allowComment: true,
+    visible: 'PUBLIC',
+    priority: 0,
+    excerptAutoGenerate: true,
+    excerpt: '',
+    createdAt: 1,
+    updatedAt: 1,
+    syncStatus: 'local',
+    scrollTop: 0,
+  }
+}
+
 describe('Halo API integration', () => {
   it('creates and publishes a post through the fixed proxy base', async () => {
     const post: HaloPost = {
@@ -37,12 +61,7 @@ describe('Halo API integration', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const draft: Draft = {
-      id: '12345678-1234-1234-1234-123456789012',
-      postName: 'writer-test',
-      title: '测试文章',
-      slug: '',
-      html: '<p>正文</p>',
-      json: { type: 'doc' },
+      ...baseDraft(),
       categories: ['notes'],
       tags: ['halo'],
       cover: 'https://cdn.example.com/cover.png',
@@ -52,10 +71,6 @@ describe('Halo API integration', () => {
       priority: 2,
       excerptAutoGenerate: false,
       excerpt: '自定义摘要',
-      createdAt: 1,
-      updatedAt: 1,
-      syncStatus: 'local',
-      scrollTop: 0,
     }
     const result = await saveDraftToHalo(draft, settings, true)
 
@@ -77,6 +92,32 @@ describe('Halo API integration', () => {
     expect(fetchMock.mock.calls[2][0]).toBe('/halo-api/apis/api.console.halo.run/v1alpha1/posts/writer-test/publish')
     expect(fetchMock.mock.calls[2][1].method).toBe('PUT')
     expect(result).toEqual({ permalink: '/archives/test', published: true, version: '4' })
+  })
+
+  it('creates a new post with a unique slug when only the slug conflicts', async () => {
+    const created: HaloPost = {
+      metadata: { name: 'writer-test', version: 1 },
+      spec: { title: '测试文章', slug: 'ce-shi-wen-zhang-ab12cd', publish: false },
+    }
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ postSlugGenerationStrategy: 'generateByTitle' }))
+      .mockResolvedValueOnce(jsonResponse({ detail: 'slug already exists' }, 409))
+      .mockResolvedValueOnce(jsonResponse({ detail: 'post not found' }, 404))
+      .mockResolvedValueOnce(jsonResponse(created))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const draft = baseDraft()
+    const result = await saveDraftToHalo(draft, settings, false)
+
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    // 冲突后不能按别名去更新别人的文章，而是换一个唯一别名重新创建。
+    expect(fetchMock.mock.calls[2][0]).toBe('/halo-api/apis/content.halo.run/v1alpha1/posts/writer-test')
+    expect(fetchMock.mock.calls[3][0]).toBe('/halo-api/apis/api.console.halo.run/v1alpha1/posts')
+    expect(fetchMock.mock.calls[3][1].method).toBe('POST')
+    const payload = JSON.parse(fetchMock.mock.calls[3][1].body)
+    expect(payload.post.spec.slug).toMatch(/^ce-shi-wen-zhang-[0-9a-z]{6}$/)
+    expect(draft.postName).toBe('writer-test')
+    expect(result.published).toBe(false)
   })
 
   it('generates slugs with the same strategies as Halo', async () => {

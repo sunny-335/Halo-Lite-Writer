@@ -537,15 +537,38 @@ export async function saveDraftToHalo(
       savedPost = unwrapPostResponse(response)
     } catch (error) {
       if (!(error instanceof HaloApiError) || error.status !== 409) throw error
-      const remote = await getPost(draft.postName, settings)
-      const response = await haloRequest<HaloPost | { post: HaloPost }>(
-        `/apis/api.console.halo.run/v1alpha1/posts/${encodeURIComponent(draft.postName)}`,
-        settings,
-        { method: 'PUT', body: postPayload(draft, remote) },
-      )
-      savedPost = unwrapPostResponse(response)
+      // 409 表示文章名或别名与 Halo 上已有文章冲突。
+      // 先确认是否只是文章名相同（同一篇文章），是则改为更新。
+      let sameName: HaloPost | null = null
+      try {
+        sameName = await getPost(draft.postName, settings)
+      } catch {
+        sameName = null
+      }
+      if (sameName) {
+        draft.postName = sameName.metadata.name
+        const response = await haloRequest<HaloPost | { post: HaloPost }>(
+          `/apis/api.console.halo.run/v1alpha1/posts/${encodeURIComponent(sameName.metadata.name)}`,
+          settings,
+          { method: 'PUT', body: postPayload(draft, sameName) },
+        )
+        savedPost = unwrapPostResponse(response)
+      } else {
+        // 仅别名冲突：Halo 上另有一篇同别名文章，绝不能覆盖它。
+        // 换一个唯一别名后重新创建，保证两篇文章都能保存。
+        draft.slug = `${draft.slug}-${Date.now().toString(36).slice(-6)}`
+        const response = await haloRequest<HaloPost | { post: HaloPost }>(
+          '/apis/api.console.halo.run/v1alpha1/posts',
+          settings,
+          { method: 'POST', body: postPayload(draft) },
+        )
+        savedPost = unwrapPostResponse(response)
+      }
     }
   }
+
+  // Halo 可能按自身策略生成文章名，后续同步必须以服务端返回的文章名为准。
+  draft.postName = savedPost.metadata.name || draft.postName
 
   if (publish) {
     const response = await haloRequest<HaloPost | { post: HaloPost } | null>(

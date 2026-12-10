@@ -5,6 +5,7 @@ data
 coverage
 *.tsbuildinfo
 *.local
+.trae-html-share-packages/
 .DS_Store
 .idea
 .vscode

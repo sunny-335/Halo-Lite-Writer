@@ -153,6 +153,27 @@ const updateAccountSecrets = db.prepare(`
   UPDATE account_data SET iv = ?, data = ? WHERE fingerprint = ? AND kind = ? AND item_key = ?
 `)
 
+// AI 供应商配置（含密钥）落盘加密保存，聊天请求由本地服务器直接转发，密钥不回传浏览器。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ai_provider_store (
+    owner TEXT NOT NULL,
+    provider_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (owner, provider_id)
+  );
+`)
+const selectAiProviders = db.prepare('SELECT provider_id, payload FROM ai_provider_store WHERE owner = ?')
+const selectAiProvider = db.prepare('SELECT payload FROM ai_provider_store WHERE owner = ? AND provider_id = ?')
+const upsertAiProvider = db.prepare(`
+  INSERT INTO ai_provider_store (owner, provider_id, payload, updated_at)
+  VALUES (?, ?, ?, ?)
+  ON CONFLICT(owner, provider_id) DO UPDATE SET
+    payload = excluded.payload,
+    updated_at = excluded.updated_at
+`)
+const deleteAiProviders = db.prepare('DELETE FROM ai_provider_store WHERE owner = ?')
+
 /** 启动时把历史明文行迁移为落盘加密，并补齐用户名 HMAC 查找键。 */
 function migrateSecretsAtRest() {
   let migrated = 0
@@ -391,6 +412,220 @@ async function handlePatApi(req, res, segments) {
   sendJson(res, 405, { error: 'method_not_allowed' })
 }
 
+/** AI 服务端代理：规避浏览器跨域限制，仅允许访问白名单内的供应商域名。 */
+const AI_PROXY_HOSTS = new Set(
+  (process.env.AI_PROXY_HOSTS
+    ? process.env.AI_PROXY_HOSTS.split(',')
+    : [
+      'api.deepseek.com',
+      'dashscope.aliyuncs.com',
+      'api.xiaomimimo.com',
+      'api.openai.com',
+      'openrouter.ai',
+      'api.moonshot.cn',
+      'api.siliconflow.cn',
+      'api.stepfun.com',
+      'api.tbox.cn',
+      'spark-api-open.xf-yun.com',
+      'discovery-api.intern-ai.org.cn',
+      'qianfan.baidubce.com',
+      'tokenhub.tencentmaas.com',
+      'ark.cn-beijing.volces.com',
+      'api.minimaxi.com',
+      'open.bigmodel.cn',
+    ])
+    .map((host) => host.trim().toLowerCase())
+    .filter(Boolean),
+)
+
+/** 账号标识使用登录时派生的查找指纹（64 位十六进制），同时充当访问凭据。 */
+function aiOwnerFrom(value) {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value) ? value.toLowerCase() : null
+}
+
+function readAiProviderConfig(row) {
+  const config = JSON.parse(unseal(row.payload))
+  return config && typeof config === 'object' ? config : {}
+}
+
+async function handleAiProviders(req, res, url) {
+  if (req.method === 'GET') {
+    const owner = aiOwnerFrom(url.searchParams.get('owner'))
+    if (!owner) {
+      sendJson(res, 400, { error: 'invalid_owner', message: '账号标识无效，请重新登录' })
+      return
+    }
+    const providers = []
+    for (const row of selectAiProviders.all(owner)) {
+      try {
+        const config = readAiProviderConfig(row)
+        providers.push({
+          id: row.provider_id,
+          name: typeof config.name === 'string' ? config.name : '',
+          kind: typeof config.kind === 'string' ? config.kind : 'custom',
+          baseUrl: typeof config.baseUrl === 'string' ? config.baseUrl : '',
+          model: typeof config.model === 'string' ? config.model : '',
+          models: Array.isArray(config.models) ? config.models.filter((item) => typeof item === 'string').slice(0, 50) : [],
+          hasKey: Boolean(config.apiKey),
+        })
+      } catch {
+        // 跳过无法解密的损坏记录
+      }
+    }
+    sendJson(res, 200, { providers })
+    return
+  }
+
+  if (req.method !== 'PUT') {
+    sendJson(res, 405, { error: 'method_not_allowed' })
+    return
+  }
+
+  const body = await readJson(req, 256 * 1024)
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    sendJson(res, 400, { error: 'invalid_body', message: '请求体必须是 JSON 对象' })
+    return
+  }
+  const owner = aiOwnerFrom(body.owner)
+  if (!owner) {
+    sendJson(res, 400, { error: 'invalid_owner', message: '账号标识无效，请重新登录' })
+    return
+  }
+  const list = Array.isArray(body.providers) ? body.providers : []
+  if (list.length > 50) {
+    sendJson(res, 400, { error: 'too_many_providers', message: '供应商数量超出限制' })
+    return
+  }
+  // 读取旧配置：浏览器不回传已保存的密钥时保留原值，避免误清空。
+  const previous = new Map()
+  for (const row of selectAiProviders.all(owner)) {
+    try {
+      previous.set(row.provider_id, readAiProviderConfig(row))
+    } catch {
+      // 忽略损坏记录
+    }
+  }
+  deleteAiProviders.run(owner)
+  const now = new Date().toISOString()
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const id = typeof item.id === 'string' ? item.id.trim().slice(0, 64) : ''
+    if (!id) continue
+    const apiKey = typeof item.apiKey === 'string' ? item.apiKey.trim() : ''
+    const fallbackKey = previous.get(id)?.apiKey
+    const config = {
+      name: typeof item.name === 'string' ? item.name.trim().slice(0, 128) : '',
+      kind: typeof item.kind === 'string' ? item.kind.slice(0, 32) : 'custom',
+      baseUrl: typeof item.baseUrl === 'string' ? item.baseUrl.trim().slice(0, 512) : '',
+      model: typeof item.model === 'string' ? item.model.trim().slice(0, 128) : '',
+      models: Array.isArray(item.models)
+        ? item.models.filter((model) => typeof model === 'string').slice(0, 50).map((model) => model.slice(0, 128))
+        : [],
+      apiKey: apiKey || (typeof fallbackKey === 'string' ? fallbackKey : ''),
+    }
+    upsertAiProvider.run(owner, id, seal(JSON.stringify(config)), now)
+  }
+  sendJson(res, 200, { ok: true })
+}
+
+async function handleAiChat(req, res) {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: 'method_not_allowed' })
+    return
+  }
+  const body = await readJson(req, 256 * 1024)
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    sendJson(res, 400, { error: 'invalid_body', message: '请求体必须是 JSON 对象' })
+    return
+  }
+  let baseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : ''
+  let apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : ''
+  let model = typeof body.model === 'string' ? body.model.trim() : ''
+
+  // 使用服务器上保存的供应商配置：浏览器只传 providerId，密钥不出服务器。
+  const providerId = typeof body.providerId === 'string' ? body.providerId.trim().slice(0, 64) : ''
+  if (providerId) {
+    const owner = aiOwnerFrom(body.owner)
+    if (!owner) {
+      sendJson(res, 400, { error: 'invalid_owner', message: '账号标识无效，请重新登录' })
+      return
+    }
+    const row = selectAiProvider.get(owner, providerId)
+    if (!row) {
+      sendJson(res, 404, { error: 'provider_not_found', message: '服务器上没有该 AI 供应商配置，请在设置中重新保存' })
+      return
+    }
+    let config = {}
+    try {
+      config = readAiProviderConfig(row)
+    } catch {
+      sendJson(res, 500, { error: 'provider_unreadable', message: 'AI 供应商配置无法解密，请重新保存' })
+      return
+    }
+    baseUrl = typeof config.baseUrl === 'string' ? config.baseUrl : ''
+    apiKey = typeof config.apiKey === 'string' ? config.apiKey : ''
+    // 允许前端临时切换模型，其余配置以服务器为准。
+    if (!model && typeof config.model === 'string') model = config.model
+  }
+
+  if (!baseUrl || !apiKey || !model) {
+    sendJson(res, 400, { error: 'invalid_request', message: '缺少 baseUrl、apiKey 或 model' })
+    return
+  }
+  let upstreamUrl
+  try {
+    upstreamUrl = new URL(baseUrl)
+  } catch {
+    sendJson(res, 400, { error: 'invalid_base_url', message: 'AI 接口地址格式不正确' })
+    return
+  }
+  if (upstreamUrl.protocol !== 'https:' && upstreamUrl.protocol !== 'http:') {
+    sendJson(res, 400, { error: 'invalid_base_url', message: 'AI 接口地址仅支持 HTTP 或 HTTPS' })
+    return
+  }
+  if (!AI_PROXY_HOSTS.has(upstreamUrl.hostname.toLowerCase())) {
+    sendJson(res, 403, {
+      error: 'host_not_allowed',
+      message: '该供应商不在服务端代理白名单中，可通过 AI_PROXY_HOSTS 环境变量添加域名',
+    })
+    return
+  }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 120_000)
+  try {
+    const upstream = await fetch(`${baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        messages: Array.isArray(body.messages) ? body.messages.slice(0, 40) : [],
+        temperature: typeof body.temperature === 'number' ? body.temperature : undefined,
+        max_tokens: typeof body.max_tokens === 'number' ? body.max_tokens : undefined,
+        stream: false,
+      }),
+      signal: controller.signal,
+    })
+    const text = await upstream.text()
+    res.writeHead(upstream.status, {
+      'Content-Type': upstream.headers.get('content-type') ?? 'application/json',
+      'Cache-Control': 'no-store',
+    })
+    res.end(text)
+  } catch (error) {
+    sendJson(res, 502, {
+      error: 'ai_upstream_failed',
+      message: error instanceof Error ? error.message : 'AI 上游请求失败',
+    })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** 按用户名查询已绑定的站点域名，用于登录时判断是否需要进入首次配置页。 */
 function handleAccountLookup(req, res, searchParams) {
   if (req.method !== 'GET') {
@@ -568,6 +803,14 @@ const server = createServer((req, res) => {
           // 用户名查询最容易被用来枚举账号，单独收紧限流。
           if (!rateLimit(req, res, 'lookup', 30)) return
           return handleAccountLookup(req, res, url.searchParams)
+        }
+        if (segments.length === 3 && segments[1] === 'ai' && segments[2] === 'chat') {
+          if (!rateLimit(req, res, 'ai', 40)) return
+          return handleAiChat(req, res)
+        }
+        if (segments.length === 3 && segments[1] === 'ai' && segments[2] === 'providers') {
+          if (!rateLimit(req, res, 'ai-providers', 60)) return
+          return handleAiProviders(req, res, url)
         }
         if (!rateLimit(req, res, 'app-api', 120)) return
         if (segments.length === 3 && segments[1] === 'pat') {

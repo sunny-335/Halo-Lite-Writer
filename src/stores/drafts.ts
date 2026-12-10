@@ -34,6 +34,22 @@ function visibleToCurrentAccount(draft: Draft): boolean {
   return !draft.owner || draft.owner === owner
 }
 
+/** 两份草稿内容是否完全一致（用于重复合并时判断是否以已同步副本为准）。 */
+function sameDraftContent(a: Draft, b: Draft): boolean {
+  return a.html === b.html && a.title === b.title && a.slug === b.slug
+}
+
+/** 从重复草稿里挑出应保留的一份：内容相同时优先已关联 Halo 的副本，否则取修改时间较新的。 */
+function preferredDraft(a: Draft, b: Draft): Draft {
+  if (sameDraftContent(a, b)) {
+    const aSynced = a.syncStatus === 'saved' || a.syncStatus === 'published'
+    const bSynced = b.syncStatus === 'saved' || b.syncStatus === 'published'
+    if (aSynced !== bSynced) return aSynced ? a : b
+    if (Boolean(a.lastSyncedAt) !== Boolean(b.lastSyncedAt)) return a.lastSyncedAt ? a : b
+  }
+  return b.updatedAt > a.updatedAt ? b : a
+}
+
 export const useDraftStore = defineStore('drafts', () => {
   const drafts = ref<Draft[]>([])
   const deletedDrafts = ref<Draft[]>([])
@@ -81,6 +97,8 @@ export const useDraftStore = defineStore('drafts', () => {
     const blankDrafts = await db.drafts.filter((draft) => !draft.lastSyncedAt && !hasMeaningfulDraft(draft)).toArray()
     for (const draft of blankDrafts) await deleteDraftRecord(draft.id)
     await refreshList()
+    // 历史数据里可能存在同一篇文章的多份副本，启动时先合并，避免同步时互相冲突。
+    if (await dedupeLocalDrafts()) await refreshList()
     initialized.value = true
   }
 
@@ -90,6 +108,83 @@ export const useDraftStore = defineStore('drafts', () => {
     if (index >= 0) drafts.value.splice(index, 1, copy)
     else drafts.value.unshift(copy)
     drafts.value.sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  /**
+   * 合并同一篇文章的重复副本：文章名或别名相同的草稿视为同一篇。
+   * 保留一份（内容一致时优先已同步副本，否则以修改时间较新的为准），其余移入回收站，
+   * 避免多份副本同时推送时互相覆盖或触发 Halo 的别名冲突。
+   */
+  async function dedupeLocalDrafts(): Promise<number> {
+    const locals = (await db.drafts.toArray())
+      .filter((draft) => visibleToCurrentAccount(draft) && !draft.deletedAt)
+    const parent = new Map<string, string>()
+    const find = (id: string): string => {
+      const current = parent.get(id) ?? id
+      if (current === id) return id
+      const root = find(current)
+      parent.set(id, root)
+      return root
+    }
+    const union = (a: string, b: string): void => {
+      const rootA = find(a)
+      const rootB = find(b)
+      if (rootA !== rootB) parent.set(rootA, rootB)
+    }
+    const nameOwner = new Map<string, string>()
+    const slugOwner = new Map<string, string>()
+    for (const draft of locals) {
+      parent.set(draft.id, draft.id)
+      if (draft.postName) {
+        const existed = nameOwner.get(draft.postName)
+        if (existed) union(draft.id, existed)
+        else nameOwner.set(draft.postName, draft.id)
+      }
+      if (draft.slug) {
+        const existed = slugOwner.get(draft.slug)
+        if (existed) union(draft.id, existed)
+        else slugOwner.set(draft.slug, draft.id)
+      }
+    }
+    const groups = new Map<string, Draft[]>()
+    for (const draft of locals) {
+      const root = find(draft.id)
+      const group = groups.get(root)
+      if (group) group.push(draft)
+      else groups.set(root, [draft])
+    }
+
+    let merged = 0
+    for (const group of groups.values()) {
+      if (group.length < 2) continue
+      let canonical = group[0]
+      for (const item of group.slice(1)) canonical = preferredDraft(canonical, item)
+      // 文章名优先取已同步过 Halo 的副本，避免保留 writer-xxx 这类本地占位名导致重新 POST 出重复文章。
+      const identity = group.find((draft) => draft.lastSyncedAt && draft.postName)
+        ?? group.find((draft) => draft.postName)
+      const version = group.find((draft) => draft.remoteVersion)
+      const syncedAt = Math.max(...group.map((draft) => draft.lastSyncedAt ?? 0))
+      canonical = {
+        ...clone(canonical),
+        postName: identity?.postName ?? canonical.postName,
+        remoteVersion: canonical.remoteVersion || version?.remoteVersion,
+        lastSyncedAt: syncedAt || undefined,
+      }
+      await saveDraftRecord(canonical, false)
+      replaceInList(canonical)
+      if (currentDraft.value?.id === canonical.id) Object.assign(currentDraft.value, clone(canonical))
+      for (const extra of group) {
+        if (extra.id === canonical.id) continue
+        // 多余副本移入回收站，既避免重复推送，也保留数据可恢复。
+        const trashed: Draft = { ...clone(extra), deletedAt: Date.now(), pendingAction: undefined }
+        await saveDraftRecord(trashed, false)
+        const index = drafts.value.findIndex((item) => item.id === trashed.id)
+        if (index >= 0) drafts.value.splice(index, 1)
+        merged += 1
+      }
+    }
+    if (merged) scheduleAccountPush()
+    return merged
   }
 
   async function createDraft(): Promise<Draft> {
@@ -384,6 +479,7 @@ export const useDraftStore = defineStore('drafts', () => {
       const changedDuringSync = active !== null && active.updatedAt !== draft.updatedAt
       const resultDraft = active && changedDuringSync ? clone(active) : draft
       resultDraft.slug = draft.slug
+      resultDraft.postName = draft.postName
       resultDraft.title = resultDraft.title.trim() || draft.title
       resultDraft.syncStatus = changedDuringSync ? 'local' : result.published ? 'published' : 'saved'
       resultDraft.lastSyncedAt = Date.now()
@@ -424,10 +520,12 @@ export const useDraftStore = defineStore('drafts', () => {
 
   async function importRemotePost(post: HaloPost, html: string, activate = true): Promise<Draft> {
     // 查重同时匹配 postName 与 slug：避免同一篇文章因 slug 命中了本地草稿、却又按 postName 新建出重复副本。
-    const existing = await db.drafts
+    const matches = await db.drafts
       .filter((draft) => visibleToCurrentAccount(draft)
+        && !draft.deletedAt
         && (draft.postName === post.metadata.name || (!!post.spec.slug && draft.slug === post.spec.slug)))
-      .first()
+      .toArray()
+    const existing = matches.find((draft) => draft.postName === post.metadata.name) ?? matches[0]
     const now = Date.now()
     const draft: Draft = {
       id: existing?.id ?? createId(),
@@ -490,6 +588,8 @@ export const useDraftStore = defineStore('drafts', () => {
   }
 
   async function pullRemoteDraftsCore(settings: ReturnType<typeof useSettingsStore>): Promise<{ added: number; updated: number }> {
+    // 先合并本地重复副本，避免同一篇文章被当成两篇分别推送。
+    await dedupeLocalDrafts()
     const remote = await fetchRemotePosts(settings.config)
     const locals = (await db.drafts.toArray()).filter(visibleToCurrentAccount)
     // 远端现存（未删除）文章名集合：用于删除对账。
@@ -497,8 +597,9 @@ export const useDraftStore = defineStore('drafts', () => {
     const byName = new Map<string, Draft>()
     const bySlug = new Map<string, Draft>()
     for (const draft of locals) {
+      if (draft.deletedAt) continue
       byName.set(draft.postName, draft)
-      if (!draft.deletedAt && draft.slug) bySlug.set(draft.slug, draft)
+      if (draft.slug) bySlug.set(draft.slug, draft)
     }
 
     const candidates: { post: HaloPost; local: Draft | null; version: string }[] = []
@@ -512,13 +613,11 @@ export const useDraftStore = defineStore('drafts', () => {
       remoteNames.add(post.metadata.name)
       // 已发布文章不自动导入，仍可在文章列表手动打开
       if (post.spec.publish) continue
+      const version = postVersion(post)
       const local = byName.get(post.metadata.name) ?? bySlug.get(post.spec.slug) ?? null
       if (local?.deletedAt) continue
-      // 只有已与 Halo 一致的本地草稿允许被远端覆盖，同步失败也可能包含未上传的修改。
-      if (local && local.syncStatus !== 'saved') continue
-      const version = postVersion(post)
-      // 版本号一致说明远端没有改动，跳过（不再请求正文）。
-      if (local && version && local.remoteVersion === version) continue
+      // 版本号一致且文章名已对齐：远端没改过，跳过正文请求。
+      if (local && version && local.remoteVersion === version && local.postName === post.metadata.name) continue
       candidates.push({ post, local, version })
     }
     // 注意：即便没有需要新增/更新的候选，也要继续走删除对账，不能提前返回。
@@ -567,13 +666,37 @@ export const useDraftStore = defineStore('drafts', () => {
         && (local.excerptAutoGenerate ?? true) === (post.spec.excerpt?.autoGenerate ?? true)
         && (local.excerpt ?? '') === (post.spec.excerpt?.raw ?? '')
       if (unchanged) {
-        // 内容没变也记下版本号，下次同步就能直接跳过正文请求。
-        if (version && local.remoteVersion !== version) {
-          const stamped: Draft = { ...clone(local), remoteVersion: version }
-          await saveDraftRecord(stamped, false)
-          replaceInList(stamped)
-          if (currentDraft.value?.id === stamped.id) currentDraft.value.remoteVersion = version
+        // 内容与 Halo 完全一致：以 Halo 端为准，补齐身份并标记为已同步。
+        const stamped: Draft = {
+          ...clone(local),
+          postName: post.metadata.name,
+          remoteVersion: version || local.remoteVersion,
+          remotePermalink: post.status?.permalink ?? local.remotePermalink,
+          syncStatus: 'saved',
+          pendingAction: undefined,
+          lastSyncError: undefined,
+          lastSyncedAt: Date.now(),
         }
+        await saveDraftRecord(stamped, false)
+        replaceInList(stamped)
+        if (currentDraft.value?.id === stamped.id) Object.assign(currentDraft.value, clone(stamped))
+        continue
+      }
+      // 本地在上次同步之后又改过：按修改时间优先保留本地内容，只补齐 Halo 身份，避免覆盖新编辑。
+      const locallyNewer = local.syncStatus !== 'saved'
+        && local.syncStatus !== 'published'
+        && Boolean(local.lastSyncedAt)
+        && local.updatedAt > (local.lastSyncedAt ?? 0)
+      if (locallyNewer) {
+        const linked: Draft = {
+          ...clone(local),
+          postName: post.metadata.name,
+          slug: post.spec.slug || local.slug,
+          remotePermalink: post.status?.permalink ?? local.remotePermalink,
+        }
+        await saveDraftRecord(linked, false)
+        replaceInList(linked)
+        if (currentDraft.value?.id === linked.id) Object.assign(currentDraft.value, clone(linked))
         continue
       }
       const merged: Draft = {
@@ -635,10 +758,24 @@ export const useDraftStore = defineStore('drafts', () => {
     return removed
   }
 
-  /** 草稿箱一键同步：先推送本地未同步草稿，再拉取远端草稿与更新。 */
+  /**
+   * 草稿箱一键同步：先拉取并合并远端草稿（完成重复合并与文章名对齐），
+   * 再推送本地未同步草稿，避免本地副本与 Halo 副本各推一次造成重复或别名冲突。
+   */
   async function syncAll(): Promise<string> {
     await initialize()
     await persistCurrent()
+    // 推送前先拉取一次：把仅按别名匹配上的本地草稿补齐 Halo 文章名，防止再 POST 出重复文章。
+    // 拉取失败（断网、接口异常）不能阻塞本地推送，否则用户会以为所有草稿都同步失败了。
+    let added = 0
+    let updated = 0
+    try {
+      const pulled = await pullRemoteDrafts(true)
+      added = pulled.added
+      updated = pulled.updated
+    } catch (error) {
+      console.error('拉取远端草稿失败，继续推送本地草稿', error)
+    }
     let pushed = 0
     let failed = 0
     for (const draft of [...drafts.value]) {
@@ -647,7 +784,6 @@ export const useDraftStore = defineStore('drafts', () => {
       if (await syncDraft(draft.id, false, false)) pushed += 1
       else failed += 1
     }
-    const { added, updated } = await pullRemoteDrafts(true)
     const parts = [`已推送 ${pushed} 篇`]
     if (failed) parts.push(`失败 ${failed} 篇`)
     parts.push(`新增 ${added} 篇`, `更新 ${updated} 篇`)

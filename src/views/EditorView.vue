@@ -10,6 +10,7 @@
       </div>
       <div class="flex shrink-0 items-center gap-1">
         <span class="mr-1 shrink-0 text-[11px] text-zinc-400">{{ characterCount }} 字</span>
+        <button type="button" class="header-icon" aria-label="AI 助手" title="AI 助手" @click="openAi"><Sparkles :size="19" stroke-width="1.8" /></button>
         <button type="button" class="header-icon" aria-label="文章设置" title="文章设置" @click="showPostSettings = true"><Settings2 :size="19" stroke-width="1.8" /></button>
         <button type="button" class="header-icon md:!w-auto md:gap-2 md:px-3" aria-label="保存到 Halo" title="保存到 Halo" :disabled="draft?.syncStatus === 'syncing'" @click="saveToHalo"><CloudUpload :size="19" stroke-width="1.8" /><span class="hidden text-xs font-medium md:inline">保存</span></button>
         <button type="button" class="ml-1 h-10 rounded-xl bg-zinc-900 px-4 text-xs font-medium text-white shadow-sm transition hover:bg-zinc-700 disabled:opacity-40" :disabled="draft?.syncStatus === 'syncing'" @click="publish">发布</button>
@@ -107,6 +108,22 @@
     </van-popup>
 
     <PostSettingsDialog v-model:show="showPostSettings" :draft="draft" :categories="categories" :tags="tags" :loading="taxonomyLoading" @save="savePostSettings" @load="loadTaxonomies" />
+    <AiAssistant
+      v-model:show="showAi"
+      :title="draft?.title ?? ''"
+      :content-text="aiContentText"
+      :selection-text="aiSelectionText"
+      :context-text="aiContextText"
+      :paragraphs="aiParagraphs"
+      :categories="categories.map((item) => item.spec.displayName)"
+      :tags="tags.map((item) => item.spec.displayName)"
+      @apply-selection="applyAiSelection"
+      @apply-paragraphs="applyAiParagraphs"
+      @insert-text="insertAiText"
+      @apply-fixes="applyAiFixes"
+      @fill-title="fillAiTitle"
+      @apply-taxonomies="applyAiTaxonomies"
+    />
   </section>
 </template>
 
@@ -132,11 +149,13 @@ import TableHeader from '@tiptap/extension-table-header'
 import TableCell from '@tiptap/extension-table-cell'
 import TextAlign from '@tiptap/extension-text-align'
 import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from 'vant'
-import { CloudUpload, Settings2, X, ArrowLeft, Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, Type, ImagePlus as ImagePlusIcon, Images as ImagesIcon, Video as VideoIcon, Music as MusicIcon, Globe, Table2 as TableIcon, SquareCode, TextQuote, Minus, List, ListOrdered, ListChecks, Paperclip } from 'lucide-vue-next'
+import { CloudUpload, Settings2, X, ArrowLeft, Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, Type, ImagePlus as ImagePlusIcon, Images as ImagesIcon, Video as VideoIcon, Music as MusicIcon, Globe, Table2 as TableIcon, SquareCode, TextQuote, Minus, List, ListOrdered, ListChecks, Paperclip, Sparkles } from 'lucide-vue-next'
 // 附件库体积较大（含上传、预览、排序逻辑），按需异步加载，编辑器首屏不再为它付出解析成本。
 const AttachmentLibrary = defineAsyncComponent(() => import('../components/AttachmentLibrary.vue'))
 import EditorToolbar from '../components/EditorToolbar.vue'
 import PostSettingsDialog from '../components/PostSettingsDialog.vue'
+import AiAssistant from '../components/AiAssistant.vue'
+import type { ParagraphIssue } from '../lib/ai'
 import SyncStatus from '../components/SyncStatus.vue'
 import BlockHandle from '../components/BlockHandle.vue'
 import TableInsertControls from '../components/TableInsertControls.vue'
@@ -152,7 +171,7 @@ import { FontSize, LineHeight } from '../editor/typography'
 import type { Draft, EditorCommand, EditorToolbarState, HaloAttachment, HaloTaxonomy, PostSettingsValue } from '../types'
 import { useDraftStore } from '../stores/drafts'
 import { useSettingsStore } from '../stores/settings'
-import { fetchTaxonomies } from '../lib/halo'
+import { fetchTaxonomies, createTaxonomy } from '../lib/halo'
 import { uploadAttachment } from '../lib/uploader'
 import { matchesShortcut, SHORTCUT_DEFINITIONS } from '../lib/shortcuts'
 import { dialogConfirmColor } from '../stores/theme'
@@ -1011,6 +1030,212 @@ async function loadTaxonomies(): Promise<void> {
     showFailToast(error instanceof Error ? error.message : '分类标签加载失败')
   } finally {
     taxonomyLoading.value = false
+  }
+}
+
+/* ---------------- AI 助手 ---------------- */
+const showAi = ref(false)
+const aiSelectionText = ref('')
+const aiSelection = reactive({ from: 0, to: 0 })
+
+/** 打开面板时冻结选区：弹窗打开后编辑器失去焦点，但仍可用原位置替换。 */
+function openAi(): void {
+  const instance = editor.value
+  if (instance) {
+    const { from, to } = instance.state.selection
+    aiSelection.from = from
+    aiSelection.to = to
+    aiSelectionText.value = from === to ? '' : instance.state.doc.textBetween(from, to, '\n\n')
+  }
+  void loadTaxonomies()
+  showAi.value = true
+}
+
+const aiContentText = computed(() => {
+  // 依赖字数统计触发重算，避免正文变化后仍使用旧文本
+  void characterCount.value
+  return editor.value?.getText({ blockSeparator: '\n\n' }) ?? ''
+})
+
+/** 光标之前的正文，供「续写」作为上下文；没有选区时使用。 */
+const aiContextText = computed(() => {
+  void characterCount.value
+  const instance = editor.value
+  if (!instance) return ''
+  const size = instance.state.doc.content.size
+  const end = Math.min(Math.max(aiSelection.from, 0), size)
+  return instance.state.doc.textBetween(0, end, '\n\n')
+})
+
+interface AiTextBlock { from: number; to: number; text: string }
+
+/** 收集仅由文字组成的段落/标题；含图片等非文字节点的块跳过，避免润色时丢失内容。 */
+function collectAiBlocks(): AiTextBlock[] {
+  const instance = editor.value
+  const blocks: AiTextBlock[] = []
+  if (!instance) return blocks
+  instance.state.doc.forEach((node, offset) => {
+    if (node.type.name !== 'paragraph' && node.type.name !== 'heading') return
+    let textOnly = true
+    node.content.forEach((child) => {
+      if (!child.isText) textOnly = false
+    })
+    if (!textOnly) return
+    const text = node.textContent.trim()
+    if (!text) return
+    blocks.push({ from: offset + 1, to: offset + node.nodeSize - 1, text })
+  })
+  return blocks
+}
+
+const aiParagraphs = computed(() => {
+  void characterCount.value
+  return collectAiBlocks().map((block) => block.text)
+})
+
+/** 段落润色：保留原文，在选中段落之后空一行插入润色结果，再空一行，避免与下方内容粘连。 */
+function applyAiSelection(text: string): void {
+  const instance = editor.value
+  if (!instance) return
+  const { from, to } = aiSelection
+  if (from === to) {
+    showFailToast('选区已失效，请重新选中文字后再试')
+    return
+  }
+  const size = instance.state.doc.content.size
+  const position = Math.min(Math.max(to, 1), size)
+  // 插入到选区所在的块之后：depth 为当前块深度，表格单元格、列表项内也能插在正确层级。
+  const resolved = instance.state.doc.resolve(position)
+  const insertAt = resolved.depth >= 1 ? resolved.after(resolved.depth) : position
+  try {
+    instance.chain().focus().insertContentAt(insertAt, [
+      { type: 'paragraph' },
+      { type: 'paragraph', content: [{ type: 'text', text }] },
+      { type: 'paragraph' },
+    ]).run()
+  } catch {
+    showFailToast('当前选区位置不支持插入，请把光标放在普通段落中再试')
+    return
+  }
+  onDirty()
+}
+
+function applyAiParagraphs(texts: string[]): void {
+  const instance = editor.value
+  if (!instance) return
+  const blocks = collectAiBlocks()
+  if (blocks.length !== texts.length) {
+    showFailToast('正文在生成期间发生了变化，请重新生成润色结果')
+    return
+  }
+  const chain = instance.chain().focus()
+  // 从后往前替换，避免前面的替换影响后续段落的位置
+  for (let index = blocks.length - 1; index >= 0; index -= 1) {
+    // 以纯文本节点写入，避免 AI 结果中的 <、& 等字符被当成 HTML 解析；换行会破坏段落结构，统一转成空格。
+    const text = texts[index].replace(/\s*\r?\n+\s*/g, ' ').trim()
+    if (!text) continue
+    chain.insertContentAt({ from: blocks[index].from, to: blocks[index].to }, { type: 'text', text })
+  }
+  chain.run()
+  onDirty()
+}
+
+/** 插入续写内容：光标在段尾时另起一段，否则顺接在当前文字后。 */
+function insertAiText(text: string): void {
+  const instance = editor.value
+  if (!instance) return
+  const size = instance.state.doc.content.size
+  const position = Math.min(Math.max(aiSelection.to || instance.state.selection.to, 1), size)
+  const resolved = instance.state.doc.resolve(position)
+  const atParagraphEnd = resolved.parentOffset === resolved.parent.content.size
+  instance.chain().focus().insertContentAt(
+    position,
+    atParagraphEnd
+      ? [{ type: 'paragraph', content: [{ type: 'text', text }] }]
+      : ` ${text}`,
+  ).run()
+  onDirty()
+}
+
+/** 应用错别字/语法修改：按段替换，从后往前处理避免位置偏移。 */
+function applyAiFixes(fixes: ParagraphIssue[]): void {
+  const instance = editor.value
+  if (!instance) return
+  const blocks = collectAiBlocks()
+  if (!blocks.length) return
+  const byIndex = new Map<number, ParagraphIssue[]>()
+  for (const fix of fixes) {
+    if (!Number.isInteger(fix.index) || fix.index < 1 || fix.index > blocks.length) continue
+    const list = byIndex.get(fix.index) ?? []
+    list.push(fix)
+    byIndex.set(fix.index, list)
+  }
+  const chain = instance.chain().focus()
+  for (const index of [...byIndex.keys()].sort((a, b) => b - a)) {
+    const block = blocks[index - 1]
+    let text = block.text
+    for (const fix of byIndex.get(index) ?? []) {
+      text = text.replace(fix.original, fix.suggestion)
+    }
+    const replacement = text.replace(/\s*\r?\n+\s*/g, ' ').trim()
+    if (text !== block.text && replacement) {
+      // 以纯文本节点写入，避免校对结果中的特殊字符被解析成 HTML；换行统一转成空格。
+      chain.insertContentAt({ from: block.from, to: block.to }, { type: 'text', text: replacement })
+    }
+  }
+  chain.run()
+  onDirty()
+}
+
+function fillAiTitle(title: string): void {
+  if (!draft.value) return
+  draft.value.title = title
+  onDirty()
+}
+
+async function applyAiTaxonomies(payload: { categories: string[]; tags: string[] }): Promise<void> {
+  if (!draft.value) return
+  try {
+    await loadTaxonomies()
+    const existingCategories = new Map(categories.value.map((item) => [item.spec.displayName.trim().toLowerCase(), item]))
+    const existingTags = new Map(tags.value.map((item) => [item.spec.displayName.trim().toLowerCase(), item]))
+    const created: string[] = []
+    const nextCategories = new Set(draft.value.categories ?? [])
+    const nextTags = new Set(draft.value.tags ?? [])
+
+    for (const name of payload.categories) {
+      const trimmed = name.trim()
+      if (!trimmed) continue
+      const key = trimmed.toLowerCase()
+      let target = existingCategories.get(key)
+      if (!target) {
+        target = await createTaxonomy('category', trimmed, settings.config)
+        categories.value = [...categories.value, target]
+        existingCategories.set(key, target)
+        created.push(`分类「${trimmed}」`)
+      }
+      nextCategories.add(target.spec.displayName)
+    }
+    for (const name of payload.tags) {
+      const trimmed = name.trim()
+      if (!trimmed) continue
+      const key = trimmed.toLowerCase()
+      let target = existingTags.get(key)
+      if (!target) {
+        target = await createTaxonomy('tag', trimmed, settings.config)
+        tags.value = [...tags.value, target]
+        existingTags.set(key, target)
+        created.push(`标签「${trimmed}」`)
+      }
+      nextTags.add(target.spec.displayName)
+    }
+
+    draft.value.categories = [...nextCategories]
+    draft.value.tags = [...nextTags]
+    onDirty()
+    showSuccessToast(created.length ? `已应用，并新建 ${created.length} 项：${created.join('、')}` : '已应用分类与标签')
+  } catch (error) {
+    showFailToast(error instanceof Error ? error.message : '分类标签应用失败')
   }
 }
 
