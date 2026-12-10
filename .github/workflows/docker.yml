@@ -54,6 +54,11 @@ jobs:
       - name: Resolve lowercase image name
         id: image
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      # 版本号以 package.json 为准（语义化版本，如 0.1.0），
+      # 不再用提交哈希（sha-xxxx）作为镜像标签，便于按版本号部署与回滚。
+      - name: Read app version
+        id: version
+        run: echo "value=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Generate image metadata
         id: meta
         uses: docker/metadata-action@v5
@@ -61,7 +66,7 @@ jobs:
           images: ${{ steps.image.outputs.name }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
-            type=sha,format=short
+            type=raw,value=${{ steps.version.outputs.value }}
             type=ref,event=tag
       - name: Build and push
         uses: docker/build-push-action@v6

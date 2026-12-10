@@ -30,7 +30,7 @@
               </div>
             </div>
             <div class="mt-3 flex items-center gap-1.5 border-t border-zinc-100 pt-3">
-              <button type="button" class="moment-tool shrink-0" :disabled="media.length >= MAX_IMAGES" @click="showLibrary = true">
+              <button type="button" class="moment-tool shrink-0" @click="showLibrary = true">
                 <Images :size="15" /> 图片{{ media.length ? ` ${media.length}/${MAX_IMAGES}` : '' }}
               </button>
               <button type="button" class="moment-tool min-w-0 truncate" @click="openTimePicker"><CalendarClock :size="15" class="shrink-0" /> <span class="truncate">{{ releaseLabel }}</span></button>
@@ -133,7 +133,9 @@
           selectable
           media-kind="image"
           :selected-urls="selectedUrls"
+          :max-count="MAX_IMAGES"
           @select="onSelectImage"
+          @deselect="onDeselectImage"
           @uploaded="onUploadedImages"
         />
       </div>
@@ -217,6 +219,7 @@
       group="moment.halo.run"
       :name="commentTarget.name"
       :title="commentTarget.title"
+      @replied="onReplied"
     />
   </div>
 </template>
@@ -265,6 +268,19 @@ const commentTarget = ref({ show: false, name: '', title: '瞬间评论' })
 
 function openMomentComments(entry: ListedMoment): void {
   commentTarget.value = { show: true, name: entry.moment.metadata.name, title: '瞬间评论' }
+}
+
+/** 回复成功后同步刷新瞬间卡片与详情里展示的评论数。 */
+function onReplied(): void {
+  const name = commentTarget.value.name
+  const bump = (entry: ListedMoment): void => {
+    if (entry.moment.metadata.name !== name) return
+    if (!entry.stats) entry.stats = {}
+    entry.stats.totalComment = (entry.stats.totalComment ?? 0) + 1
+    entry.stats.approvedComment = (entry.stats.approvedComment ?? 0) + 1
+  }
+  for (const entry of items.value) bump(entry)
+  if (detailEntry.value) bump(detailEntry.value)
 }
 
 const showTimePicker = ref(false)
@@ -381,6 +397,11 @@ function onSelectImage(_attachment: HaloAttachment, url: string): void {
 // 附件库上传完成后，按上传顺序自动选中刚上传的图片，省去手动点选。
 function onUploadedImages(items: { attachment: HaloAttachment; url: string }[]): void {
   for (const item of items) onSelectImage(item.attachment, item.url)
+}
+
+/** 在附件库里再次点击已选中的图片时取消选择。 */
+function onDeselectImage(url: string): void {
+  media.value = media.value.filter((item) => item.url !== url)
 }
 
 function syncPickerFromRelease(): void {

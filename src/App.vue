@@ -81,7 +81,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog } from 'vant'
 import { Files, House, Images, MessageSquare, PenLine, Plus, Settings, Zap } from 'lucide-vue-next'
@@ -93,6 +93,7 @@ import { useMomentsStore } from './stores/moments'
 import { dialogConfirmColor } from './stores/theme'
 import { hasDraftContent } from './lib/utils'
 import { useOnline } from './lib/online'
+import { isUploading } from './lib/uploadState'
 
 interface NavItem {
   name: string
@@ -208,7 +209,22 @@ watch(
   { immediate: true },
 )
 
+/**
+ * 关闭/刷新标签页时若仍有上传，交给浏览器弹出原生确认框，
+ * 避免用户误关页面导致上传中断。
+ */
+function handleBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!isUploading.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onMounted(() => {
+  window.addEventListener('beforeunload', handleBeforeUnload)
+})
+
 onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', handleBeforeUnload)
   window.removeEventListener('online', retryPendingSync)
   window.removeEventListener('focus', refreshFromRemote)
   document.removeEventListener('visibilitychange', onVisibilityChange)

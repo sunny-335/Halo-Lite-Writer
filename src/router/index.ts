@@ -1,5 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { showConfirmDialog } from 'vant'
 import { useAuthStore } from '../stores/auth'
+import { activeUploadCount } from '../lib/uploadState'
 
 // 路由组件统一在这里声明：既给路由使用，也供空闲时预取，
 // 避免点击导航后还要等对应页面的 JS 下载解析（表现为「先卡住一下」）。
@@ -100,7 +102,21 @@ function prefetchViews(): void {
   schedule(step)
 }
 
-router.beforeEach(async (to) => {
+router.beforeEach(async (to, from) => {
+  // 上传过程中切换页面会让组件卸载、上传可能失败，先让用户确认。
+  if (from.name && to.name !== from.name && activeUploadCount.value > 0) {
+    try {
+      await showConfirmDialog({
+        title: '附件正在上传',
+        message: '当前仍有附件正在上传，离开页面后将看不到上传进度，也可能导致上传失败。确定要离开吗？',
+        confirmButtonText: '仍要离开',
+        cancelButtonText: '继续上传',
+        confirmButtonColor: '#dc2626',
+      })
+    } catch {
+      return false
+    }
+  }
   const auth = useAuthStore()
   // 刷新后先从 IndexedDB 恢复会话，避免每次进入都要求重新输入密码。
   if (!auth.loggedIn) await auth.restore()

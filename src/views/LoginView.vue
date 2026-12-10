@@ -38,7 +38,7 @@
         </div>
       </form>
 
-      <p class="mt-6 text-center text-[10px] tracking-wide text-zinc-300">HaloQuill · 暖心向阳335</p>
+      <p class="mt-6 text-center text-[10px] tracking-wide text-zinc-300">HaloQuill v{{ appVersion }} · 暖心向阳335</p>
     </div>
   </div>
 </template>
@@ -54,6 +54,7 @@ const router = useRouter()
 const route = useRoute()
 const auth = useAuthStore()
 const settings = useSettingsStore()
+const appVersion = __APP_VERSION__
 const error = ref('')
 const form = reactive({
   siteUrl: auth.siteUrl || settings.config.siteUrl,

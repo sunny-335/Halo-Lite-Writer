@@ -322,7 +322,9 @@ async function load(reset = true): Promise<void> {
     page.value = target
     total.value = result.total ?? items.value.length
     hasNext.value = Boolean(result.hasNext)
-    if (reset) loadRepliesFor(next)
+    // 首页与「加载更多」都要为新拿到的评论拉取回复，
+    // 否则加载出来的评论会一直显示「暂无可见回复」。
+    loadRepliesFor(next)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '评论加载失败'
     if (!reset) showFailToast(error.value)

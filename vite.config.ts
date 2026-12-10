@@ -3,8 +3,13 @@ import vue from '@vitejs/plugin-vue'
 import Components from 'unplugin-vue-components/vite'
 import { VantResolver } from '@vant/auto-import-resolver'
 import { VitePWA } from 'vite-plugin-pwa'
+import { version as appVersion } from './package.json'
 
 export default defineConfig({
+  // 把 package.json 的语义化版本号注入前端，页脚等处可直接展示。
+  define: {
+    __APP_VERSION__: JSON.stringify(appVersion),
+  },
   plugins: [
     vue(),
     Components({

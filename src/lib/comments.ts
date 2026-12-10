@@ -245,12 +245,23 @@ export async function deleteReply(name: string, settings: HaloSettings): Promise
   await haloRequest<void>(`${REPLY_API}/${encodeURIComponent(name)}`, settings, { method: 'DELETE' })
 }
 
-/** 以当前账号回复评论。 */
-export async function replyComment(name: string, text: string, settings: HaloSettings): Promise<void> {
+/**
+ * 以当前账号回复评论。
+ * @param name 顶层评论的 metadata.name（回复接口挂在评论下）。
+ * @param quoteReply 可选，引用的某条回复名称；传了会展示为「回复 @某人」。
+ */
+export async function replyComment(
+  name: string,
+  text: string,
+  settings: HaloSettings,
+  quoteReply = '',
+): Promise<void> {
   const html = `<p>${escapeHtml(text).replace(/\n/g, '<br>')}</p>`
+  const body: Record<string, unknown> = { raw: html, content: html, allowNotification: true }
+  if (quoteReply) body.quoteReply = quoteReply
   await haloRequest(`${COMMENT_CONSOLE_API}/${encodeURIComponent(name)}/reply`, settings, {
     method: 'POST',
-    body: { raw: html, content: html, allowNotification: true },
+    body,
   })
 }
 

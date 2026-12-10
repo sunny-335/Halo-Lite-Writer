@@ -119,15 +119,11 @@
           </div>
         </section>
 
-        <section class="rounded-xl border border-zinc-200/80 bg-zinc-50 p-5">
-          <div class="flex items-start gap-3"><Network :size="18" class="mt-0.5 shrink-0 text-zinc-400" /><div><h2 class="text-xs font-semibold text-zinc-600">反向代理说明</h2><p class="mt-2 text-xs leading-6 text-zinc-500">所有 API 请求固定发送至 <code class="rounded bg-white px-1.5 py-0.5 text-zinc-700">/halo-api</code>。请在你的 Web 服务器将 <code class="rounded bg-white px-1.5 py-0.5 text-zinc-700">/halo-api/*</code> 反向代理到真实 Halo 地址；本应用容器不包含代理逻辑。</p></div></div>
-        </section>
-
         <section class="grid gap-3 sm:grid-cols-2">
           <div class="info-card"><HardDrive :size="18" /><div><h2>离线优先</h2><p>有内容的草稿与最近 20 个快照保存在当前浏览器。</p></div></div>
           <div class="info-card"><ShieldCheck :size="18" /><div><h2>加密令牌</h2><p>令牌使用由密码派生的密钥加密，明文不写入本地存储。</p></div></div>
         </section>
-        <p class="pt-2 text-center text-[10px] tracking-wide text-zinc-300"><a class="transition hover:text-zinc-500" href="https://github.com/sunny-335/HaloQuill" target="_blank" rel="noreferrer">HaloQuill</a> · 暖心向阳335</p>
+        <p class="pt-2 text-center text-[10px] tracking-wide text-zinc-300"><a class="transition hover:text-zinc-500" href="https://github.com/sunny-335/HaloQuill" target="_blank" rel="noreferrer">HaloQuill</a> v{{ appVersion }} · 暖心向阳335</p>
       </form>
     </div>
 
@@ -139,7 +135,7 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast } from 'vant'
-import { ArrowDownToLine, Check, ChevronsDown, Database, HardDrive, KeyRound, Keyboard, Monitor, Moon, MousePointerClick, Network, PlugZap, RefreshCw, RotateCcw, ShieldCheck, Sun, SunMoon } from 'lucide-vue-next'
+import { ArrowDownToLine, Check, ChevronsDown, Database, HardDrive, KeyRound, Keyboard, Monitor, Moon, MousePointerClick, PlugZap, RefreshCw, RotateCcw, ShieldCheck, Sun, SunMoon } from 'lucide-vue-next'
 import type { HaloStoragePolicy, LoadMode, ShortcutAction } from '../types'
 import { fetchStoragePolicies, testConnection } from '../lib/halo'
 import { DEFAULT_SHORTCUTS, SHORTCUT_DEFINITIONS, shortcutFromEvent } from '../lib/shortcuts'
@@ -152,6 +148,7 @@ const router = useRouter()
 const settings = useSettingsStore()
 const auth = useAuthStore()
 const theme = useThemeStore()
+const appVersion = __APP_VERSION__
 const themeOptions: { value: ThemeMode; label: string; icon: unknown }[] = [
   { value: 'system', label: '跟随系统', icon: Monitor },
   { value: 'light', label: '浅色模式', icon: Sun },

@@ -29,9 +29,38 @@
                 <span v-if="row.depth" class="text-[10px] text-zinc-400">回复 @{{ replyTarget(row) }}</span>
               </div>
               <p class="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-zinc-600">{{ row.view.text }}</p>
+              <div class="mt-1 flex items-center gap-1">
+                <button type="button" class="reply-action" @click="openReply(row)">
+                  <Reply :size="12" /> 回复
+                </button>
+              </div>
             </div>
           </div>
         </div>
+      </div>
+    </div>
+  </van-popup>
+
+  <van-popup v-model:show="replyVisible" position="bottom" round :style="{ maxHeight: '70%' }">
+    <div class="p-4">
+      <p class="text-sm font-medium text-zinc-900">回复 {{ replyRow ? replyRow.view.author.displayName : '' }}</p>
+      <p v-if="replyRow" class="mt-1 line-clamp-2 text-[11px] text-zinc-400">{{ replyRow.view.text }}</p>
+      <textarea
+        v-model="replyText"
+        rows="4"
+        class="mt-3 w-full resize-none rounded-xl border border-zinc-200 px-3 py-2 text-sm outline-none focus:border-zinc-500"
+        placeholder="写下回复…"
+      />
+      <div class="mt-3 flex justify-end gap-2">
+        <button type="button" class="h-9 rounded-lg border border-zinc-200 px-4 text-xs text-zinc-600" @click="replyVisible = false">取消</button>
+        <button
+          type="button"
+          class="h-9 rounded-lg bg-zinc-900 px-4 text-xs font-medium text-white disabled:opacity-40"
+          :disabled="replying || !replyText.trim()"
+          @click="submitReply"
+        >
+          {{ replying ? '发送中…' : '回复' }}
+        </button>
       </div>
     </div>
   </van-popup>
@@ -39,9 +68,9 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { showFailToast } from 'vant'
-import { MessageSquare, X } from 'lucide-vue-next'
-import { fetchSubjectComments } from '../lib/comments'
+import { showFailToast, showSuccessToast } from 'vant'
+import { MessageSquare, Reply, X } from 'lucide-vue-next'
+import { fetchSubjectComments, replyComment } from '../lib/comments'
 import type { CommentView } from '../lib/comments'
 import { useSettingsStore } from '../stores/settings'
 import { formatDate } from '../lib/utils'
@@ -57,7 +86,7 @@ const props = withDefaults(defineProps<{
   title: '评论',
 })
 
-const emit = defineEmits<{ 'update:show': [value: boolean] }>()
+const emit = defineEmits<{ 'update:show': [value: boolean]; replied: [] }>()
 
 const settings = useSettingsStore()
 const items = ref<CommentView[]>([])
@@ -121,7 +150,79 @@ async function load(): Promise<void> {
   }
 }
 
+/** 按评论名称索引行，便于沿 parent 向上找到顶层评论。 */
+const rowByView = computed(() => {
+  const map = new Map<string, Row>()
+  for (const row of rows.value) map.set(row.view.name, row)
+  return map
+})
+
+/** 回复接口挂在顶层评论下，这里沿父链找到最顶层那条评论的 name。 */
+function topCommentName(row: Row): string {
+  let current = row
+  while (current.parent) {
+    const parentRow = rowByView.value.get(current.parent.name)
+    if (!parentRow) break
+    current = parentRow
+  }
+  return current.view.name
+}
+
+const replyVisible = ref(false)
+const replyRow = ref<Row | null>(null)
+const replyText = ref('')
+const replying = ref(false)
+
+function openReply(row: Row): void {
+  replyRow.value = row
+  replyText.value = ''
+  replyVisible.value = true
+}
+
+async function submitReply(): Promise<void> {
+  const target = replyRow.value
+  const text = replyText.value.trim()
+  if (!target || !text) return
+  if (!settings.isConfigured) {
+    showFailToast('请先在设置中完成 Halo 站点与令牌配置')
+    return
+  }
+  replying.value = true
+  try {
+    // 回复某条回复时带上 quoteReply，站点会展示为「回复 @某人」；
+    // 直接回复顶层评论时不传。
+    const quote = target.depth > 0 ? target.view.name : ''
+    await replyComment(topCommentName(target), text, settings.config, quote)
+    replyVisible.value = false
+    showSuccessToast('已回复')
+    emit('replied')
+    void load()
+  } catch (cause) {
+    showFailToast(cause instanceof Error ? cause.message : '回复失败')
+  } finally {
+    replying.value = false
+  }
+}
+
 watch(() => props.show, (value) => {
   if (value) void load()
 })
 </script>
+
+<style scoped>
+.reply-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.5rem;
+  padding: 0 0.4rem;
+  border-radius: 0.4rem;
+  font-size: 0.625rem;
+  color: #a1a1aa;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.reply-action:hover {
+  background-color: #f4f4f5;
+  color: #52525b;
+}
+</style>

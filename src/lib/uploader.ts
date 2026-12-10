@@ -1,6 +1,7 @@
 import type { HaloSettings } from '../types'
 import { API_BASE, authHeaders, fetchStoragePolicies } from './halo'
 import { normalizeSiteUrl } from './utils'
+import { beginUpload, endUpload } from './uploadState'
 
 export type UploadProgress = (percentage: number) => void
 
@@ -93,7 +94,13 @@ export async function uploadAttachment(
   settings: HaloSettings,
   onProgress: UploadProgress = () => {},
 ): Promise<string> {
-  const policyName = await resolvePolicyName(settings)
-  const url = await runUpload(file, policyName, settings, onProgress)
-  return url.startsWith('/') ? `${normalizeSiteUrl(settings.siteUrl)}${url}` : url
+  // 统一在上传入口登记状态：上传中切换页面/关闭标签页会触发二次确认。
+  beginUpload()
+  try {
+    const policyName = await resolvePolicyName(settings)
+    const url = await runUpload(file, policyName, settings, onProgress)
+    return url.startsWith('/') ? `${normalizeSiteUrl(settings.siteUrl)}${url}` : url
+  } finally {
+    endUpload()
+  }
 }

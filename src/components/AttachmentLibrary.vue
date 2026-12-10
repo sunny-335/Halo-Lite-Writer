@@ -7,10 +7,20 @@
         <button v-if="keyword" type="button" aria-label="清空搜索" @click="keyword = ''; reload()"><X :size="15" class="text-zinc-400" /></button>
       </div>
       <button type="button" class="attachment-button" :disabled="loading" @click="reload"><RefreshCw :size="16" :class="{ 'animate-spin': loading }" /> 刷新</button>
+      <button v-if="!selectable && settings.isConfigured" type="button" class="attachment-button" :class="batchMode ? '!border-zinc-900 !text-zinc-900' : ''" @click="toggleBatchMode">
+        <ListChecks :size="16" /> {{ batchMode ? '退出批量' : '批量' }}
+      </button>
       <button type="button" class="attachment-button attachment-button-primary" :disabled="uploading" @click="openUpload"><Upload :size="16" /> 上传</button>
     </div>
-    <div v-if="uploading" class="h-1 shrink-0 bg-zinc-100">
-      <div class="h-full bg-zinc-800 transition-[width]" :style="{ width: `${uploadProgress}%` }" />
+    <!-- 上传进度：按「已上传/总数」显示，避免多张上传时只有一个百分比看不出进度 -->
+    <div v-if="uploading" class="shrink-0 border-b border-zinc-100 bg-white px-4 py-2 md:px-6">
+      <div class="mb-1 flex items-center justify-between text-[11px] text-zinc-500">
+        <span>正在上传</span>
+        <span class="font-mono">{{ uploadDone }}/{{ uploadTotal }}</span>
+      </div>
+      <div class="h-1 rounded bg-zinc-100">
+        <div class="h-full rounded bg-zinc-800 transition-[width]" :style="{ width: `${overallProgress}%` }" />
+      </div>
     </div>
 
     <div class="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
@@ -28,8 +38,11 @@
             v-for="card in cards"
             :key="card.raw.metadata.name"
             class="attachment-card group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm"
-            :class="isSelected(card) ? 'border-zinc-200 opacity-70' : 'hover:border-zinc-400'"
-            :style="selectable && !isSelected(card) ? 'cursor:pointer' : ''"
+            :class="[
+              isSelected(card) ? 'border-zinc-200 opacity-70' : 'hover:border-zinc-400',
+              batchMode && isBatchSelected(card) ? '!border-zinc-900 ring-1 ring-zinc-900' : '',
+            ]"
+            :style="(selectable && !isSelected(card)) || batchMode ? 'cursor:pointer' : ''"
             @click="onCardClick(card)"
           >
             <div class="relative flex aspect-square items-center justify-center overflow-hidden bg-zinc-100">
@@ -51,6 +64,14 @@
                 <span class="mt-1 text-[10px]">音频</span>
               </div>
               <FileText v-else :size="38" stroke-width="1.3" class="text-zinc-300" />
+              <!-- 批量模式下左上角显示勾选状态 -->
+              <span
+                v-if="batchMode"
+                class="absolute left-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full border shadow-sm"
+                :class="isBatchSelected(card) ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-white/80 bg-zinc-900/30 text-transparent'"
+              >
+                <Check :size="14" />
+              </span>
               <!-- 选择模式下右上角提供预览入口：点眼睛看大图，点其他区域才是选择 -->
               <button
                 v-if="selectable && (card.image || card.video || card.audio)"
@@ -60,12 +81,13 @@
                 aria-label="预览附件"
                 @click.stop="openPreview(card.raw)"
               ><Eye :size="15" /></button>
-              <!-- 已选择：灰色蒙版遮住预览图，底部按钮变为「已选择」，点击无效 -->
+              <!-- 已选择：灰色蒙版遮住预览图，底部按钮变为「已选择」，再次点击可取消 -->
               <span v-if="isSelected(card)" class="absolute inset-0 bg-zinc-100/70 backdrop-grayscale" />
               <span
                 v-if="selectable"
                 class="absolute inset-x-3 bottom-3 flex h-9 items-center justify-center rounded-lg text-xs font-medium text-white"
                 :class="isSelected(card) ? 'bg-zinc-500/85' : 'bg-zinc-900/90 opacity-100 sm:opacity-0 sm:transition sm:group-hover:opacity-100'"
+                :title="isSelected(card) ? '再次点击取消选择' : ''"
               >{{ isSelected(card) ? '已选择' : '选择' }}</span>
               <span v-else-if="card.image || card.video || card.audio" class="absolute inset-0 flex items-center justify-center bg-zinc-900/0 transition group-hover:bg-zinc-900/20">
                 <ZoomIn :size="22" class="text-white opacity-0 drop-shadow transition group-hover:opacity-100" />
@@ -89,6 +111,17 @@
         </button>
         <p v-else-if="hasNext && loadingMore" class="mt-6 text-center text-[11px] text-zinc-400">加载中…</p>
       </template>
+    </div>
+
+    <!-- 批量操作栏：全选 / 复制链接 / 批量删除 -->
+    <div v-if="batchMode" class="shrink-0 border-t border-zinc-100 bg-white px-4 py-3 md:px-6">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-xs text-zinc-500">已选 {{ batchSelected.length }} 项</span>
+        <button type="button" class="attachment-button !h-8" @click="toggleSelectAll">{{ allSelected ? '取消全选' : '全选本页' }}</button>
+        <button type="button" class="attachment-button !h-8" :disabled="!batchSelected.length || batchBusy" @click="batchCopy"><Copy :size="14" /> 复制链接</button>
+        <button type="button" class="attachment-button !h-8 !text-red-600" :disabled="!batchSelected.length || batchBusy" @click="batchRemove"><Trash2 :size="14" /> 删除</button>
+        <button type="button" class="attachment-button attachment-button-primary !h-8 ml-auto" @click="exitBatch">完成</button>
+      </div>
     </div>
 
     <input ref="fileInput" type="file" multiple class="hidden" :accept="accept" @change="uploadFiles" />
@@ -121,7 +154,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
-import { Copy, ExternalLink, Eye, FileText, Music, Play, RefreshCw, Search, Trash2, Upload, X, ZoomIn } from 'lucide-vue-next'
+import { Copy, ExternalLink, Eye, FileText, ListChecks, Check, Music, Play, RefreshCw, Search, Trash2, Upload, X, ZoomIn } from 'lucide-vue-next'
 import type { HaloAttachment } from '../types'
 import { deleteAttachment, fetchAttachments } from '../lib/halo'
 import { uploadAttachment } from '../lib/uploader'
@@ -146,11 +179,15 @@ const props = withDefaults(defineProps<{
   mediaKind?: 'image' | 'video' | 'audio'
   /** 已经选中的附件地址，选中后不再允许重复选择 */
   selectedUrls?: string[]
-}>(), { selectable: false, mediaKind: undefined, selectedUrls: () => [] })
+  /** 可选上限（含已选中的），达到后不再允许多传；不传则不限制 */
+  maxCount?: number
+}>(), { selectable: false, mediaKind: undefined, selectedUrls: () => [], maxCount: undefined })
 
 const emit = defineEmits<{
   select: [attachment: HaloAttachment, url: string]
-  /** 上传完成后按上传顺序返回新附件（含地址），父组件可据此自动选中（如瞬间选图）。 */
+  /** 再次点击已选中的附件时取消选择 */
+  deselect: [url: string]
+  /** 每张上传完成后立即返回（含地址），父组件可逐张自动选中（如瞬间选图）。 */
   uploaded: [items: { attachment: HaloAttachment; url: string }[]]
 }>()
 const settings = useSettingsStore()
@@ -160,6 +197,13 @@ const loading = ref(false)
 const loadingMore = ref(false)
 const uploading = ref(false)
 const uploadProgress = ref(0)
+/** 本次上传的总数与已完成数，用于显示「已上传/总数」。 */
+const uploadTotal = ref(0)
+const uploadDone = ref(0)
+/** 批量操作模式与已勾选的附件名称。 */
+const batchMode = ref(false)
+const batchSelected = ref<string[]>([])
+const batchBusy = ref(false)
 const hasNext = ref(false)
 const fileInput = ref<HTMLInputElement>()
 const showPreview = ref(false)
@@ -267,6 +311,16 @@ const cards = computed<AttachmentCard[]>(() => attachments.value.filter(matchesK
   sizeLabel: formatSize(raw.spec.size),
 })))
 
+/** 整体上传进度：已完成的整张 + 当前张的百分比。 */
+const overallProgress = computed(() => {
+  if (!uploadTotal.value) return 0
+  const value = ((uploadDone.value + uploadProgress.value / 100) / uploadTotal.value) * 100
+  return Math.min(100, Math.round(value))
+})
+
+/** 当前已加载列表是否全部勾选（批量全选按钮用）。 */
+const allSelected = computed(() => cards.value.length > 0 && cards.value.every((card) => isBatchSelected(card)))
+
 let queryId = 0
 
 async function fetchPage(pageNumber: number) {
@@ -354,6 +408,10 @@ function openUpload(): void {
     showFailToast('请先配置 Halo 连接')
     return
   }
+  if (props.selectable && props.maxCount !== undefined && props.selectedUrls.length >= props.maxCount) {
+    showFailToast(`最多选择 ${props.maxCount} 个`)
+    return
+  }
   if (fileInput.value) {
     fileInput.value.value = ''
     fileInput.value.click()
@@ -362,34 +420,57 @@ function openUpload(): void {
 
 async function uploadFiles(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
-  const files = Array.from(input.files ?? [])
+  let files = Array.from(input.files ?? [])
   input.value = ''
   if (!files.length) return
+  if (!settings.isConfigured) {
+    showFailToast('请先配置 Halo 连接')
+    return
+  }
+  // 有上限时只上传剩余名额内的文件，超出部分截断并提示。
+  if (props.maxCount !== undefined) {
+    const remaining = Math.max(0, props.maxCount - props.selectedUrls.length)
+    if (remaining <= 0) {
+      showFailToast(`最多选择 ${props.maxCount} 个`)
+      return
+    }
+    if (files.length > remaining) {
+      files = files.slice(0, remaining)
+      showFailToast(`最多还能上传 ${remaining} 个，已自动选取前 ${remaining} 个`)
+    }
+  }
   uploading.value = true
-  // 按上传顺序记录返回地址，上传完成后匹配到附件对象，通知父组件自动选中。
-  const uploadedUrls: { url: string; name: string }[] = []
+  uploadTotal.value = files.length
+  uploadDone.value = 0
+  let uploadedCount = 0
   try {
     for (const file of files) {
       uploadProgress.value = 0
       const url = await uploadAttachment(file, settings.config, (value) => { uploadProgress.value = value })
-      uploadedUrls.push({ url, name: file.name })
+      uploadDone.value += 1
+      uploadProgress.value = 0
+      uploadedCount += 1
+      // 每张上传完成就立即通知父组件选中，不用等整批全部传完。
+      emit('uploaded', [{
+        attachment: {
+          metadata: { name: file.name },
+          spec: { displayName: file.name, mediaType: file.type },
+          status: { permalink: url },
+        },
+        url,
+      }])
     }
-    showSuccessToast(`已上传 ${files.length} 个附件`)
+    showSuccessToast(`已上传 ${uploadedCount} 个附件`)
     await reload()
-    if (uploadedUrls.length) {
-      const fresh = uploadedUrls
-        .map((item) => {
-          const att = attachments.value.find((a) => urlKey(urlOf(a)) === urlKey(item.url))
-          return att ? { attachment: att, url: urlOf(att) } : null
-        })
-        .filter((item): item is { attachment: HaloAttachment; url: string } => item !== null)
-      if (fresh.length) emit('uploaded', fresh)
-    }
   } catch (error) {
     showFailToast(error instanceof Error ? error.message : '附件上传失败')
+    // 已上传成功的仍需与列表同步，避免界面丢失刚上传的附件。
+    if (uploadedCount) void reload()
   } finally {
     uploading.value = false
     uploadProgress.value = 0
+    uploadTotal.value = 0
+    uploadDone.value = 0
   }
 }
 
@@ -418,15 +499,98 @@ function isSelected(card: AttachmentCard): boolean {
 }
 
 function onCardClick(card: AttachmentCard): void {
+  // 批量模式下点击卡片只切换勾选状态。
+  if (batchMode.value) {
+    toggleBatch(card)
+    return
+  }
   if (props.selectable) {
     if (isSelected(card)) {
-      showFailToast('该附件已选择')
+      // 再次点击已选中的附件即取消选择。
+      emit('deselect', card.url)
+      return
+    }
+    if (props.maxCount !== undefined && props.selectedUrls.length >= props.maxCount) {
+      showFailToast(`最多选择 ${props.maxCount} 个`)
       return
     }
     select(card.raw)
     return
   }
   openPreview(card.raw)
+}
+
+function isBatchSelected(card: AttachmentCard): boolean {
+  return batchSelected.value.includes(card.raw.metadata.name)
+}
+
+function toggleBatch(card: AttachmentCard): void {
+  const name = card.raw.metadata.name
+  batchSelected.value = batchSelected.value.includes(name)
+    ? batchSelected.value.filter((item) => item !== name)
+    : [...batchSelected.value, name]
+}
+
+function toggleBatchMode(): void {
+  batchMode.value = !batchMode.value
+  batchSelected.value = []
+}
+
+function exitBatch(): void {
+  batchMode.value = false
+  batchSelected.value = []
+}
+
+function toggleSelectAll(): void {
+  batchSelected.value = allSelected.value ? [] : cards.value.map((card) => card.raw.metadata.name)
+}
+
+async function batchCopy(): Promise<void> {
+  const urls = cards.value.filter(isBatchSelected).map((card) => card.url).filter(Boolean)
+  if (!urls.length) {
+    showFailToast('请先选择附件')
+    return
+  }
+  const ok = await copyText(urls.join('\n'))
+  if (ok) showSuccessToast(`已复制 ${urls.length} 个链接`)
+  else showFailToast('复制失败，请打开附件后手动复制地址')
+}
+
+async function batchRemove(): Promise<void> {
+  const targets = cards.value.filter(isBatchSelected)
+  if (!targets.length) {
+    showFailToast('请先选择附件')
+    return
+  }
+  try {
+    await showConfirmDialog({
+      title: `删除 ${targets.length} 个附件？`,
+      message: '删除后无法恢复，已引用这些附件的文章可能无法正常显示。',
+      confirmButtonText: '删除',
+      confirmButtonColor: '#dc2626',
+    })
+  } catch {
+    return
+  }
+  batchBusy.value = true
+  let removedCount = 0
+  try {
+    for (const card of targets) {
+      try {
+        await deleteAttachment(card.raw.metadata.name, settings.config)
+        removedCount += 1
+      } catch {
+        // 单个失败不影响其余附件继续删除
+      }
+    }
+    const removed = new Set(targets.map((card) => card.raw.metadata.name))
+    attachments.value = attachments.value.filter((item) => !removed.has(item.metadata.name))
+    batchSelected.value = []
+    if (removedCount === targets.length) showSuccessToast(`已删除 ${removedCount} 个附件`)
+    else showFailToast(`已删除 ${removedCount} 个，${targets.length - removedCount} 个删除失败`)
+  } finally {
+    batchBusy.value = false
+  }
 }
 
 async function copyUrl(attachment: HaloAttachment): Promise<void> {
