@@ -7,7 +7,6 @@
         <button v-if="keyword" type="button" aria-label="清空搜索" @click="keyword = ''; reload()"><X :size="15" class="text-zinc-400" /></button>
       </div>
       <button type="button" class="attachment-button" :disabled="loading" @click="reload"><RefreshCw :size="16" :class="{ 'animate-spin': loading }" /> 刷新</button>
-      <span v-if="selectable && remainingCount !== undefined" class="text-[11px] text-zinc-400">还可选 {{ remainingCount }} 个</span>
       <button v-if="!selectable && settings.isConfigured" type="button" class="attachment-button" :class="batchMode ? '!border-zinc-900 !text-zinc-900' : ''" @click="toggleBatchMode">
         <ListChecks :size="16" /> {{ batchMode ? '退出批量' : '批量' }}
       </button>
@@ -82,15 +81,21 @@
                 aria-label="预览附件"
                 @click.stop="openPreview(card.raw)"
               ><Eye :size="15" /></button>
-              <!-- 已选择：灰色蒙版遮住预览图，底部按钮变为「已选择」，再次点击可取消 -->
-              <span v-if="isSelected(card)" class="absolute inset-0 bg-zinc-100/70 backdrop-grayscale" />
+              <!-- 选择模式：左上角圆圈表示选择状态，已选为实心；瞬间选图按选择顺序显示数字 -->
               <span
                 v-if="selectable"
-                class="absolute inset-x-3 bottom-3 flex h-9 items-center justify-center rounded-lg text-xs font-medium text-white"
-                :class="isSelected(card) ? 'bg-zinc-500/85' : 'bg-zinc-900/90 opacity-100 sm:opacity-0 sm:transition sm:group-hover:opacity-100'"
-                :title="isSelected(card) ? '再次点击取消选择' : ''"
-              >{{ isSelected(card) ? '已选择' : '选择' }}</span>
-              <span v-else-if="card.image || card.video || card.audio" class="absolute inset-0 flex items-center justify-center bg-zinc-900/0 transition group-hover:bg-zinc-900/20">
+                class="absolute left-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full border text-[11px] font-semibold shadow-sm"
+                :class="isSelected(card) ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-white/90 bg-zinc-900/25 text-transparent'"
+                :title="isSelected(card) ? '再次点击取消选择' : '点击选择'"
+              >
+                <template v-if="isSelected(card)">
+                  <span v-if="ordered">{{ selectionOrder(card) }}</span>
+                  <Check v-else :size="14" />
+                </template>
+              </span>
+              <!-- 已选择：灰色蒙版遮住预览图，再次点击可取消 -->
+              <span v-if="isSelected(card)" class="absolute inset-0 bg-zinc-100/70 backdrop-grayscale" />
+              <span v-if="!selectable && (card.image || card.video || card.audio)" class="absolute inset-0 flex items-center justify-center bg-zinc-900/0 transition group-hover:bg-zinc-900/20">
                 <ZoomIn :size="22" class="text-white opacity-0 drop-shadow transition group-hover:opacity-100" />
               </span>
             </div>
@@ -125,7 +130,7 @@
       </div>
     </div>
 
-    <input ref="fileInput" type="file" :multiple="multipleSelect" class="hidden" :accept="accept" @change="uploadFiles" />
+    <input ref="fileInput" type="file" multiple class="hidden" :accept="accept" @change="uploadFiles" />
 
     <van-popup v-model:show="showPreview" position="center" round teleport="body" class="w-[min(94vw,900px)]" destroy-on-close @closed="preview = null">
       <div v-if="preview" class="attachment-preview flex max-h-[88dvh] flex-col">
@@ -182,7 +187,9 @@ const props = withDefaults(defineProps<{
   selectedUrls?: string[]
   /** 可选上限（含已选中的），达到后不再允许多传；不传则不限制 */
   maxCount?: number
-}>(), { selectable: false, mediaKind: undefined, selectedUrls: () => [], maxCount: undefined })
+  /** 按选择顺序展示序号（瞬间九宫格选图），默认展示勾选图标 */
+  ordered?: boolean
+}>(), { selectable: false, mediaKind: undefined, selectedUrls: () => [], maxCount: undefined, ordered: false })
 
 const emit = defineEmits<{
   select: [attachment: HaloAttachment, url: string]
@@ -322,12 +329,6 @@ const overallProgress = computed(() => {
 /** 当前已加载列表是否全部勾选（批量全选按钮用）。 */
 const allSelected = computed(() => cards.value.length > 0 && cards.value.every((card) => isBatchSelected(card)))
 
-/** 还能再选多少个（仅设置了上限时有效）。 */
-const remainingCount = computed(() => (props.maxCount === undefined ? undefined : Math.max(0, props.maxCount - props.selectedUrls.length)))
-
-/** 只剩 1 个名额时取消多选，系统文件选择器就只能选一张。 */
-const multipleSelect = computed(() => remainingCount.value === undefined || remainingCount.value !== 1)
-
 let queryId = 0
 
 async function fetchPage(pageNumber: number) {
@@ -434,7 +435,7 @@ async function uploadFiles(event: Event): Promise<void> {
     showFailToast('请先配置 Halo 连接')
     return
   }
-  // 有上限时只允许上传剩余名额内的文件；超出时先确认，绝不静默多传。
+  // 有上限时只上传剩余名额内的文件，超出的部分直接忽略并提示。
   if (props.maxCount !== undefined) {
     const remaining = Math.max(0, props.maxCount - props.selectedUrls.length)
     if (remaining <= 0) {
@@ -442,17 +443,9 @@ async function uploadFiles(event: Event): Promise<void> {
       return
     }
     if (files.length > remaining) {
-      try {
-        await showConfirmDialog({
-          title: '超出可选数量',
-          message: `最多还能上传 ${remaining} 个，本次选择了 ${files.length} 个。是否只上传前 ${remaining} 个？`,
-          confirmButtonText: `上传前 ${remaining} 个`,
-          cancelButtonText: '重新选择',
-        })
-      } catch {
-        return
-      }
+      const ignored = files.length - remaining
       files = files.slice(0, remaining)
+      showFailToast(`最多上传 ${props.maxCount} 个，已忽略多余的 ${ignored} 个`)
     }
   }
   uploading.value = true
@@ -538,6 +531,11 @@ function onCardClick(card: AttachmentCard): void {
 
 function isBatchSelected(card: AttachmentCard): boolean {
   return batchSelected.value.includes(card.raw.metadata.name)
+}
+
+/** 已选附件在父组件中的顺序（从 1 开始），用于瞬间选图展示序号。 */
+function selectionOrder(card: AttachmentCard): number {
+  return props.selectedUrls.indexOf(card.url) + 1
 }
 
 function toggleBatch(card: AttachmentCard): void {

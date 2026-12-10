@@ -40,6 +40,8 @@ export const useDraftStore = defineStore('drafts', () => {
   const currentDraft = ref<Draft | null>(null)
   const initialized = ref(false)
   const saveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  /** 最近一次成功同步（推送或拉取）的时间，用于文章页展示同步状态。 */
+  const lastSyncAt = ref(0)
   /** 最近一次自动拉取远端草稿的时间：短时间内重复进入文章页不再重复请求。 */
   let lastPullAt = 0
   const MIN_PULL_INTERVAL = 60_000
@@ -65,6 +67,7 @@ export const useDraftStore = defineStore('drafts', () => {
     drafts.value = []
     deletedDrafts.value = []
     saveState.value = 'idle'
+    lastSyncAt.value = 0
   }
 
   async function initialize(): Promise<void> {
@@ -392,6 +395,7 @@ export const useDraftStore = defineStore('drafts', () => {
       await saveDraftRecord(resultDraft, false)
       replaceInList(resultDraft)
       scheduleAccountPush()
+      lastSyncAt.value = Date.now()
       loading?.close()
       if (feedback) showSuccessToast(publish ? '文章已发布，已从本地草稿移出' : '已同步到 Halo')
       return true
@@ -473,9 +477,12 @@ export const useDraftStore = defineStore('drafts', () => {
     // 重入锁：onMounted / 窗口聚焦 / 手动同步可能并发触发，防止同一篇文章被导入两次。
     if (pulling) return { added: 0, updated: 0 }
     pulling = true
-    lastPullAt = Date.now()
     try {
-      return await pullRemoteDraftsCore(settings)
+      const result = await pullRemoteDraftsCore(settings)
+      // 只有成功才记录时间：失败后允许立即重试，而不是被间隔限制卡住 60 秒。
+      lastPullAt = Date.now()
+      lastSyncAt.value = Date.now()
+      return result
     } finally {
       // 无论成功或异常（如网络错误），都要释放锁，否则后续同步会被永久阻塞。
       pulling = false
@@ -633,13 +640,18 @@ export const useDraftStore = defineStore('drafts', () => {
     await initialize()
     await persistCurrent()
     let pushed = 0
+    let failed = 0
     for (const draft of [...drafts.value]) {
       if (!hasMeaningfulDraft(draft)) continue
       if (['saved', 'published', 'syncing'].includes(draft.syncStatus)) continue
       if (await syncDraft(draft.id, false, false)) pushed += 1
+      else failed += 1
     }
     const { added, updated } = await pullRemoteDrafts(true)
-    return `已推送 ${pushed} 篇 · 新增 ${added} 篇 · 更新 ${updated} 篇`
+    const parts = [`已推送 ${pushed} 篇`]
+    if (failed) parts.push(`失败 ${failed} 篇`)
+    parts.push(`新增 ${added} 篇`, `更新 ${updated} 篇`)
+    return parts.join(' · ')
   }
 
   return {
@@ -649,6 +661,7 @@ export const useDraftStore = defineStore('drafts', () => {
     currentDraft,
     initialized,
     saveState,
+    lastSyncAt,
     initialize,
     refreshList,
     reset,

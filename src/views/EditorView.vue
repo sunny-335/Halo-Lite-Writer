@@ -4,7 +4,7 @@
       <div class="flex min-w-0 items-center gap-1 md:gap-3">
         <button type="button" class="header-icon shrink-0" aria-label="返回文章列表" title="返回文章列表" @click="backToArticles"><ArrowLeft :size="19" stroke-width="1.8" /></button>
         <div class="min-w-0">
-          <div class="flex items-center gap-2"><h1 class="text-sm font-semibold">写作</h1><SyncStatus v-if="draft" :status="draft.syncStatus" class="hidden sm:inline-flex" /></div>
+          <div class="flex items-center gap-2"><h1 class="text-sm font-semibold">写作</h1><SyncStatus v-if="draft" :status="draft.syncStatus" :has-remote="Boolean(draft.lastSyncedAt)" class="hidden sm:inline-flex" /></div>
           <p class="mt-0.5 truncate text-[10px] text-zinc-400">{{ saveLabel }}</p>
         </div>
       </div>
@@ -345,9 +345,19 @@ function handleTabKey(event: KeyboardEvent): boolean {
   return true
 }
 
-const saveLabel = computed(() => ({
-  idle: '编辑中', saving: '正在保存到本机…', saved: '已保存到本机', error: '本地保存失败',
-}[store.saveState]))
+const saveLabel = computed(() => {
+  const localLabel = {
+    idle: '编辑中', saving: '正在保存到本机…', saved: '已保存到本机', error: '本地保存失败',
+  }[store.saveState]
+  const current = draft.value
+  // 除本机保存状态外，明确写出与 Halo 的同步状态，避免分不清「保存在哪」。
+  if (!current || store.saveState === 'saving') return localLabel
+  if (current.syncStatus === 'syncing') return '正在同步到 Halo…'
+  if (current.syncStatus === 'saved') return '本机已保存 · Halo 已同步'
+  if (current.syncStatus === 'published') return '本机已保存 · 已发布'
+  if (current.syncStatus === 'error') return '本机已保存 · Halo 同步失败'
+  return current.lastSyncedAt ? '本机已保存 · 有未同步修改' : '本机已保存 · 尚未同步到 Halo'
+})
 
 function updateEditorState(instance: Editor): void {
   toolbarState.bold = instance.isActive('bold')

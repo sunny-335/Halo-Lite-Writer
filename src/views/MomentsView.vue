@@ -12,9 +12,8 @@
       <div class="mx-auto max-w-2xl">
         <van-empty v-if="!momentsStore.supported" image-size="88" description="当前站点未启用「瞬间」插件" />
         <template v-else>
-          <!-- 发布 / 编辑 -->
-          <section class="rounded-xl border border-zinc-200/80 bg-white p-4 shadow-sm">
-            <p v-if="editing" class="mb-2 text-[11px] font-medium text-zinc-400">正在编辑已发布的瞬间</p>
+          <!-- 发布新瞬间（编辑已发布内容时，改为在下方对应的卡片内就地编辑） -->
+          <section v-if="!editing" class="rounded-xl border border-zinc-200/80 bg-white p-4 shadow-sm">
             <textarea
               v-model="content"
               rows="4"
@@ -47,14 +46,13 @@
                 <Eye v-else :size="15" />
               </button>
               <div class="ml-auto flex shrink-0 items-center gap-2">
-                <button v-if="editing" type="button" class="moment-tool" @click="cancelEdit">取消</button>
                 <button
                   type="button"
                   class="rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white disabled:opacity-40"
                   :disabled="submitting || !canSubmit"
                   @click="submit"
                 >
-                  {{ submitting ? '提交中…' : editing ? '保存修改' : '发布瞬间' }}
+                  {{ submitting ? '提交中…' : '发布瞬间' }}
                 </button>
               </div>
             </div>
@@ -63,8 +61,55 @@
           <div v-if="loading && !items.length" class="flex justify-center py-12"><van-loading size="22" /></div>
           <van-empty v-else-if="!items.length" image-size="80" description="还没有瞬间，写下第一条吧" />
           <section v-else class="mt-5 space-y-1">
-            <article v-for="entry in items" :key="entry.moment.metadata.name" class="moment-item rounded-xl px-1 py-3 transition hover:bg-zinc-50/70">
-              <div class="flex gap-3">
+            <article
+              v-for="entry in items"
+              :key="entry.moment.metadata.name"
+              class="moment-item rounded-xl px-1 py-3 transition"
+              :class="editing?.moment.metadata.name === entry.moment.metadata.name ? 'moment-edit-card bg-zinc-50/80 ring-1 ring-zinc-200' : 'hover:bg-zinc-50/70'"
+            >
+              <!-- 编辑态：当前这张卡片就地变成编辑区 -->
+              <div v-if="editing?.moment.metadata.name === entry.moment.metadata.name" class="rounded-xl bg-white p-3">
+                <textarea
+                  v-model="content"
+                  rows="4"
+                  class="w-full resize-none border-0 bg-transparent text-sm leading-6 text-zinc-800 outline-none placeholder:text-zinc-300"
+                  placeholder="此刻在想什么？"
+                  aria-label="瞬间内容"
+                />
+                <div v-show="media.length" class="mt-2 grid grid-cols-3 gap-2">
+                  <div v-for="(item, index) in media" :key="item.url" class="group relative aspect-square overflow-hidden rounded-lg border border-zinc-100">
+                    <img :src="item.url" alt="" class="pointer-events-none h-full w-full object-cover" />
+                    <span class="moment-index pointer-events-none absolute left-1.5 top-1.5 rounded bg-zinc-900/60 px-1.5 py-0.5 text-[10px] text-white opacity-0 transition group-hover:opacity-100">{{ index + 1 }}</span>
+                    <button type="button" class="moment-remove absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-zinc-900/70 text-white" aria-label="移除图片" @click="media.splice(index, 1)"><X :size="13" /></button>
+                  </div>
+                </div>
+                <div class="mt-3 flex items-center gap-1.5 border-t border-zinc-100 pt-3">
+                  <button type="button" class="moment-tool shrink-0" @click="showLibrary = true">
+                    <Images :size="15" /> 图片{{ media.length ? ` ${media.length}/${MAX_IMAGES}` : '' }}
+                  </button>
+                  <button type="button" class="moment-tool min-w-0 truncate" @click="openTimePicker"><CalendarClock :size="15" class="shrink-0" /> <span class="truncate">{{ releaseLabel }}</span></button>
+                  <button
+                    type="button"
+                    class="moment-tool w-9 shrink-0 items-center justify-center px-0 md:w-8"
+                    :class="visible === 'PRIVATE' ? 'text-red-500' : 'text-emerald-600'"
+                    :aria-pressed="visible === 'PRIVATE'"
+                    :title="visible === 'PRIVATE' ? '私有访问' : '公开访问'"
+                    :aria-label="visible === 'PRIVATE' ? '当前私有访问，点击切换为公开' : '当前公开访问，点击切换为私有'"
+                    @click="visible = visible === 'PRIVATE' ? 'PUBLIC' : 'PRIVATE'"
+                  >
+                    <EyeOff v-if="visible === 'PRIVATE'" :size="15" />
+                    <Eye v-else :size="15" />
+                  </button>
+                  <div class="ml-auto flex shrink-0 items-center gap-2">
+                    <button type="button" class="moment-tool" @click="cancelEdit">取消</button>
+                    <button type="button" class="rounded-lg bg-zinc-900 px-4 py-2 text-xs font-medium text-white disabled:opacity-40" :disabled="submitting || !canSubmit" @click="submit">
+                      {{ submitting ? '提交中…' : '保存修改' }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div v-else class="flex gap-3">
                 <img v-if="entry.owner?.avatar" :src="avatarOf(entry)" alt="" class="h-9 w-9 shrink-0 rounded-full object-cover" />
                 <span v-else class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-200 text-xs font-medium text-zinc-600">{{ authorOf(entry).slice(0, 1) }}</span>
 
@@ -131,6 +176,7 @@
         <AttachmentLibrary
           class="min-h-0 flex-1"
           selectable
+          ordered
           media-kind="image"
           :selected-urls="selectedUrls"
           :max-count="MAX_IMAGES"
@@ -534,14 +580,16 @@ function cancelEdit(): void {
   resetComposer()
 }
 
-function startEdit(entry: ListedMoment): void {
+async function startEdit(entry: ListedMoment): Promise<void> {
   openMenu.value = ''
   editing.value = entry
   content.value = entry.moment.spec.content.raw ?? ''
   media.value = [...new Set(photosOf(entry).map((item) => item.url))].map((url) => ({ type: 'PHOTO' as const, url }))
   visible.value = entry.moment.spec.visible === 'PRIVATE' ? 'PRIVATE' : 'PUBLIC'
   releaseAt.value = entry.moment.spec.releaseTime ? new Date(entry.moment.spec.releaseTime) : new Date()
-  if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' })
+  // 卡片就地展开为编辑区后，把它滚动到可视区域中央，避免用户找不到。
+  await nextTick()
+  document.querySelector('.moment-edit-card')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
 }
 
 async function remove(entry: ListedMoment): Promise<void> {
@@ -575,6 +623,9 @@ async function reload(): Promise<void> {
     const result = await fetchMoments(settings.config, { page: 1 })
     items.value = result.items ?? []
     hasNext.value = Boolean(result.hasNext)
+    // 编辑中的瞬间如果已不在当前列表（被删除或移出分页），退出编辑态。
+    const editingName = editing.value?.moment.metadata.name
+    if (editingName && !items.value.some((item) => item.moment.metadata.name === editingName)) resetComposer()
   } catch (error) {
     showFailToast(error instanceof Error ? error.message : '加载失败')
   } finally {

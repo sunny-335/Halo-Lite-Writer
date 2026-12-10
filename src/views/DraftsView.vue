@@ -14,7 +14,7 @@
         <button v-if="tab === 'local'" type="button" class="icon-button" :class="{ '!bg-zinc-900 !text-white' : exportMode }" aria-label="导出 Markdown" title="批量导出为 Markdown（.zip）" :disabled="exporting" @click="toggleExportMode">
           <Package :size="18" />
         </button>
-        <button v-if="tab === 'local' && settings.isConfigured" type="button" class="icon-button" aria-label="同步草稿" title="推送本地草稿到 Halo，并拉取其它设备的草稿" :disabled="syncing" @click="syncAll">
+        <button v-if="tab === 'local' && settings.isConfigured" type="button" class="icon-button" aria-label="同步草稿" title="推送本地草稿到 Halo，并拉取其它设备的草稿" :disabled="syncing || !online" @click="syncAll">
           <RefreshCw :size="18" :class="{ 'animate-spin': syncing }" />
         </button>
         <button v-if="tab === 'remote'" type="button" class="icon-button" aria-label="刷新 Halo 文章" :disabled="remoteLoading" @click="loadRemotePosts">
@@ -41,6 +41,19 @@
         </div>
 
         <template v-if="tab === 'local'">
+          <!-- 同步状态总览：上次同步时间、待同步与失败数量，可一键立即同步 -->
+          <div v-if="settings.isConfigured" class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-zinc-200 bg-white px-4 py-2.5 text-[11px] text-zinc-500 shadow-sm">
+            <span class="flex items-center gap-1.5">
+              <span class="h-1.5 w-1.5 rounded-full" :class="!online ? 'bg-zinc-300' : syncing ? 'animate-pulse bg-sky-500' : store.lastSyncAt ? 'bg-emerald-500' : 'bg-zinc-300'" />
+              {{ !online ? '离线模式 · 暂不可同步' : syncing ? '正在同步…' : lastSyncLabel }}
+            </span>
+            <span v-if="pendingCount" class="rounded-full bg-amber-50 px-2 py-0.5 text-amber-700">待同步 {{ pendingCount }} 篇</span>
+            <span v-if="failedCount" class="rounded-full bg-red-50 px-2 py-0.5 text-red-600">同步失败 {{ failedCount }} 篇</span>
+            <button type="button" class="ml-auto flex h-7 items-center gap-1 rounded-lg border border-zinc-200 px-2.5 font-medium text-zinc-600 transition hover:bg-zinc-50 disabled:opacity-40" :disabled="syncing || !online" @click="syncAll">
+              <RefreshCw :size="13" :class="{ 'animate-spin': syncing }" /> {{ syncing ? '同步中' : '立即同步' }}
+            </button>
+          </div>
+
           <input ref="mdInput" type="file" accept=".md,.markdown,text/markdown" multiple class="hidden" @change="onImportFiles" />
 
           <div v-if="exportMode" class="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-zinc-200 bg-white p-3 shadow-sm">
@@ -86,7 +99,7 @@
                     >
                       <Check v-if="isSelected(item.id)" :size="13" />
                     </span>
-                    <SyncStatus :status="item.syncStatus" />
+                    <SyncStatus :status="item.syncStatus" :has-remote="Boolean(item.lastSyncedAt)" />
                   </div>
                   <h2 class="mt-3 truncate text-base font-semibold tracking-tight text-zinc-900">{{ item.title || '无标题文章' }}</h2>
                 </div>
@@ -127,7 +140,7 @@
           <div v-else class="grid gap-4 md:grid-cols-2">
             <article v-for="item in remotePosts" :key="postOf(item).metadata.name" class="min-w-0 overflow-hidden rounded-xl border border-zinc-200/80 bg-white p-5 shadow-sm">
               <div class="flex items-center justify-between gap-3">
-                <span class="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium" :class="postOf(item).spec.publish ? 'bg-emerald-50 text-emerald-700' : 'bg-zinc-100 text-zinc-500'">
+                <span class="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset" :class="postOf(item).spec.publish ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-sky-50 text-sky-700 ring-sky-200'">
                   {{ postOf(item).spec.publish ? '已发布' : 'Halo 草稿' }}
                 </span>
                 <span class="shrink-0 text-[11px] text-zinc-400">{{ formatDate(postOf(item).metadata.creationTimestamp) }}</span>
@@ -150,7 +163,7 @@
           <div v-else class="grid gap-4 md:grid-cols-2">
             <article v-for="item in store.deletedDrafts" :key="item.id" class="rounded-xl border border-zinc-200/80 bg-white p-5 shadow-sm">
               <div class="flex items-center justify-between gap-3">
-                <span class="rounded-full bg-zinc-100 px-2.5 py-1 text-[11px] font-medium text-zinc-500">已删除</span>
+                <span class="rounded-full bg-zinc-100 px-2.5 py-1 text-[11px] font-medium text-zinc-500 ring-1 ring-inset ring-zinc-200">已删除</span>
                 <span class="text-[11px] text-zinc-400">{{ formatDate(item.deletedAt) }}</span>
               </div>
               <h2 class="mt-4 truncate text-base font-semibold tracking-tight text-zinc-700">{{ item.title || '无标题文章' }}</h2>
@@ -226,11 +239,14 @@ import {
 } from '../lib/halo'
 import { useDraftStore } from '../stores/drafts'
 import { useSettingsStore } from '../stores/settings'
+import { useOnline } from '../lib/online'
 
 const router = useRouter()
 const route = useRoute()
 const store = useDraftStore()
 const settings = useSettingsStore()
+/** 离线时禁用同步入口，避免反复请求失败。 */
+const online = useOnline()
 const tab = ref<'local' | 'remote' | 'trash'>('local')
 const exportMode = ref(false)
 const showNaming = ref(false)
@@ -507,13 +523,29 @@ async function openRemote(): Promise<void> {
 
 const syncing = ref(false)
 
+/** 本地草稿中待同步（仅本地）与同步失败的数量，用于顶部总览。 */
+const pendingCount = computed(() => store.activeDrafts.filter((item) => item.syncStatus === 'local').length)
+const failedCount = computed(() => store.activeDrafts.filter((item) => item.syncStatus === 'error').length)
+
+/** 上次成功同步的相对时间，比具体日期更容易一眼判断是否最新。 */
+const lastSyncLabel = computed(() => {
+  if (!store.lastSyncAt) return '尚未与 Halo 同步'
+  const diff = Date.now() - store.lastSyncAt
+  if (diff < 60_000) return '刚刚已同步'
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前已同步`
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前已同步`
+  return `${Math.floor(diff / 86_400_000)} 天前已同步`
+})
+
 async function syncAll(): Promise<void> {
   if (syncing.value) return
   syncing.value = true
   const loading = showLoadingToast({ message: '正在同步草稿…', forbidClick: true, duration: 0 })
   try {
     const summary = await store.syncAll()
-    showSuccessToast(summary)
+    // 有草稿同步失败时用失败样式提示，避免看起来一切正常。
+    if (store.activeDrafts.some((item) => item.syncStatus === 'error')) showFailToast(summary)
+    else showSuccessToast(summary)
   } catch (error) {
     showFailToast(error instanceof Error ? error.message : '同步失败')
   } finally {
