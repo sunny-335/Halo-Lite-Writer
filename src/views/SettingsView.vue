@@ -149,23 +149,8 @@
 
     <PatDialog v-model:show="patVisible" />
 
-    <!-- 更新指引：默认 Docker 更新命令，保留数据卷 -->
-    <van-popup v-model:show="updateVisible" position="bottom" round :style="{ maxHeight: '85%' }">
-      <div class="p-5">
-        <div class="flex items-start justify-between gap-3">
-          <div>
-            <h2 class="text-sm font-semibold">更新到 v{{ latestVersion || 'latest' }}</h2>
-            <p class="mt-1 text-[11px] leading-5 text-zinc-400">在服务器上依次执行以下命令即可更新，数据卷 haloquill-data 会保留。</p>
-          </div>
-          <button type="button" class="rounded-lg p-1 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700" @click="updateVisible = false"><X :size="18" /></button>
-        </div>
-        <pre class="update-code">{{ updateCommands }}</pre>
-        <div class="mt-4 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <a class="secondary-button" :href="repositoryUrl" target="_blank" rel="noreferrer">查看仓库</a>
-          <button type="button" class="primary-button" @click="copyUpdateCommands"><Copy :size="16" /> 复制更新命令</button>
-        </div>
-      </div>
-    </van-popup>
+    <!-- 更新指引：与启动时的版本提示共用同一个弹窗组件 -->
+    <UpdateGuide v-model:show="updateVisible" :version="latestVersion" />
   </section>
 </template>
 
@@ -173,16 +158,16 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast } from 'vant'
-import { ArrowDownToLine, Check, ChevronsDown, CircleArrowUp, Copy, Database, KeyRound, Keyboard, Monitor, Moon, MousePointerClick, PlugZap, RefreshCw, RotateCcw, Sun, SunMoon, X } from 'lucide-vue-next'
+import { ArrowDownToLine, Check, ChevronsDown, CircleArrowUp, Database, KeyRound, Keyboard, Monitor, Moon, MousePointerClick, PlugZap, RefreshCw, RotateCcw, Sun, SunMoon } from 'lucide-vue-next'
 import type { HaloStoragePolicy, LoadMode, ShortcutAction } from '../types'
 import { fetchStoragePolicies, testConnection } from '../lib/halo'
 import { DEFAULT_SHORTCUTS, SHORTCUT_DEFINITIONS, shortcutFromEvent } from '../lib/shortcuts'
 import { fetchLatestVersion, isNewerVersion } from '../lib/update'
-import { copyText } from '../lib/utils'
+import PatDialog from '../components/PatDialog.vue'
+import UpdateGuide from '../components/UpdateGuide.vue'
 import { useAuthStore } from '../stores/auth'
 import { useSettingsStore } from '../stores/settings'
 import { useThemeStore, type ThemeMode, dialogConfirmColor } from '../stores/theme'
-import PatDialog from '../components/PatDialog.vue'
 
 const router = useRouter()
 const settings = useSettingsStore()
@@ -208,22 +193,9 @@ const checkingUpdate = ref(false)
 const latestVersion = ref('')
 const updateError = ref('')
 const updateVisible = ref(false)
-const repositoryUrl = 'https://github.com/sunny-335/HaloQuill'
 
 /** 远端版本是否高于当前版本。 */
 const hasUpdate = computed(() => Boolean(latestVersion.value) && isNewerVersion(latestVersion.value, appVersion))
-
-/** 默认 Docker 更新命令：优先使用检测到的新版本标签，否则退回 latest。 */
-const updateCommands = computed(() => [
-  'docker stop haloquill',
-  'docker rm haloquill',
-  'docker run -d \\',
-  '  --name haloquill \\',
-  '  --restart unless-stopped \\',
-  '  -p 8888:80 \\',
-  '  -v haloquill-data:/app/data \\',
-  `  ghcr.io/sunny-335/haloquill:${latestVersion.value || 'latest'}`,
-].join('\n'))
 
 /** 读取远端 package.json 的版本号；失败时保留提示，不阻塞设置页其它功能。 */
 async function checkUpdate(): Promise<void> {
@@ -239,12 +211,6 @@ async function checkUpdate(): Promise<void> {
   } finally {
     checkingUpdate.value = false
   }
-}
-
-async function copyUpdateCommands(): Promise<void> {
-  const ok = await copyText(updateCommands.value)
-  if (ok) showSuccessToast('更新命令已复制')
-  else showFailToast('复制失败，请手动复制命令')
 }
 
 function policyType(templateName: string): string {
@@ -400,7 +366,6 @@ onMounted(() => {
 .text-input { @apply h-11 w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 text-sm text-zinc-800 outline-none transition placeholder:text-zinc-300 focus:border-zinc-500 focus:bg-white disabled:opacity-60; }
 .field-help { @apply mt-2 text-[11px] text-zinc-400; }
 .masked-token { @apply flex h-11 items-center rounded-xl border border-zinc-200 bg-zinc-50 px-3 font-mono text-xs tracking-wide text-zinc-500; }
-.update-code { @apply mt-4 max-h-72 overflow-auto rounded-xl bg-zinc-900 p-4 font-mono text-[11px] leading-6 text-zinc-100; white-space: pre; }
 .primary-button { @apply flex h-11 items-center justify-center gap-2 rounded-xl bg-zinc-900 px-5 text-xs font-medium text-white shadow-sm transition hover:bg-zinc-700 disabled:opacity-40; }
 .secondary-button { @apply flex h-11 items-center justify-center gap-2 rounded-xl border border-zinc-200 bg-white px-5 text-xs font-medium text-zinc-600 transition hover:bg-zinc-50 disabled:opacity-40; }
 .theme-option { @apply flex h-11 items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-600 transition hover:bg-zinc-50; }

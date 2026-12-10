@@ -61,6 +61,8 @@
   </div>
 
   <PatDialog v-model:show="patVisible" />
+  <!-- 启动时如有新版本会弹一次提示（同一版本只提示一次） -->
+  <UpdatePrompt />
 </template>
 
 <script setup lang="ts">
@@ -69,6 +71,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog } from 'vant'
 import { Files, House, Images, MessageSquare, PenLine, Plus, Settings, Zap } from 'lucide-vue-next'
 import PatDialog from './components/PatDialog.vue'
+import UpdatePrompt from './components/UpdatePrompt.vue'
 import { useAuthStore } from './stores/auth'
 import { useDraftStore } from './stores/drafts'
 import { useMomentsStore } from './stores/moments'

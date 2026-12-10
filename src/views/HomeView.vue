@@ -113,7 +113,7 @@ const today = computed(() => new Intl.DateTimeFormat('zh-CN', {
 
 const shortcuts = computed(() => {
   const items = [
-    { name: 'drafts', label: '文章', hint: `${store.activeDrafts.length} 篇本地草稿`, icon: Files },
+    { name: 'drafts', label: '文章', hint: `${store.activeDrafts.length} 篇草稿`, icon: Files },
     { name: 'attachments', label: '附件库', hint: '图片与文件管理', icon: Images },
     { name: 'settings', label: '设置', hint: !online.value ? '离线模式' : settings.isConfigured ? 'Halo 已连接' : '待配置令牌', icon: Settings },
   ]

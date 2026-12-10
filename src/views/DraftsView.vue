@@ -14,7 +14,7 @@
         <button v-if="tab === 'local'" type="button" class="icon-button" :class="{ '!bg-zinc-900 !text-white' : exportMode }" aria-label="导出 Markdown" title="批量导出为 Markdown（.zip）" :disabled="exporting" @click="toggleExportMode">
           <Package :size="18" />
         </button>
-        <button v-if="tab === 'local' && settings.isConfigured" type="button" class="icon-button" aria-label="同步草稿" title="推送本地草稿到 Halo，并拉取其它设备的草稿" :disabled="syncing || !online" @click="syncAll">
+        <button v-if="tab === 'local' && settings.isConfigured" type="button" class="icon-button" aria-label="同步草稿" title="推送草稿到 Halo，并拉取其它设备的草稿" :disabled="syncing || !online" @click="syncAll">
           <RefreshCw :size="18" :class="{ 'animate-spin': syncing }" />
         </button>
         <button v-if="tab === 'remote'" type="button" class="icon-button" aria-label="刷新 Halo 文章" :disabled="remoteLoading" @click="loadRemotePosts">
@@ -30,7 +30,7 @@
       <div class="mx-auto max-w-5xl">
         <div class="mb-6 grid grid-cols-3 gap-1 rounded-xl bg-zinc-200/60 p-1 sm:inline-flex">
           <button type="button" class="tab-button" :class="{ 'tab-active': tab === 'local' }" @click="tab = 'local'">
-            本地草稿 <span class="ml-1 opacity-60">{{ store.activeDrafts.length }}</span>
+            草稿 <span class="ml-1 opacity-60">{{ store.activeDrafts.length }}</span>
           </button>
           <button type="button" class="tab-button" :class="{ 'tab-active': tab === 'remote' }" @click="openRemote">
             Halo 文章
@@ -136,7 +136,7 @@
           <div v-else-if="remoteLoading" class="grid gap-4 md:grid-cols-2">
             <van-skeleton v-for="index in 4" :key="index" title :row="3" class="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm" />
           </div>
-          <van-empty v-else-if="remotePosts.length === 0" image-size="88" description="Halo 站点还没有文章" />
+          <van-empty v-else-if="remotePosts.length === 0" image-size="88" description="Halo 站点还没有已发布的文章" />
           <div v-else class="grid gap-4 md:grid-cols-2">
             <article v-for="item in remotePosts" :key="postOf(item).metadata.name" class="min-w-0 overflow-hidden rounded-xl border border-zinc-200/80 bg-white p-5 shadow-sm">
               <div class="flex items-center justify-between gap-3">
@@ -271,7 +271,7 @@ const draftActions: DraftAction[] = [
   { name: '查看版本记录', value: 'history' },
   { name: '评论', value: 'comments' },
   { name: '导出为 Markdown', value: 'export' },
-  { name: '删除本地草稿', value: 'delete', color: '#dc2626' },
+  { name: '删除草稿', value: 'delete', color: '#dc2626' },
 ]
 const remoteActions = computed<RemoteAction[]>(() => {
   if (!selectedRemote.value) return []
@@ -558,7 +558,15 @@ async function loadRemotePosts(): Promise<void> {
   if (!settings.isConfigured || remoteLoading.value) return
   remoteLoading.value = true
   try {
-    remotePosts.value = await fetchRemotePosts(settings.config)
+    const posts = await fetchRemotePosts(settings.config)
+    // Halo 草稿统一并入「草稿」页管理，这里只展示已发布文章。
+    remotePosts.value = posts.filter((item) => {
+      try {
+        return unwrapListedPost(item).spec.publish
+      } catch {
+        return false
+      }
+    })
     showToast('Halo 文章已刷新')
   } catch (error) {
     showFailToast(error instanceof Error ? error.message : '文章列表加载失败')

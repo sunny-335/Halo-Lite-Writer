@@ -1,5 +1,6 @@
 import { createServer } from 'node:http'
-import { createReadStream, existsSync, mkdirSync, statSync } from 'node:fs'
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto'
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -24,6 +25,56 @@ const MAX_ACCOUNT_ITEMS = 400
 const MAX_ITEM_DATA = 4 * 1024 * 1024
 
 mkdirSync(dataDir, { recursive: true })
+
+/**
+ * 数据库落盘加密：除了客户端已做的 AES-GCM，服务器再用独立主密钥封装一层。
+ * 主密钥优先读环境变量 DATA_KEY（base64 的 32 字节），否则自动生成到数据目录的
+ * secret.key 文件（权限 0600）。数据库与密钥分开存放，单独拖库无法解密。
+ */
+function loadDataKey() {
+  const fromEnv = process.env.DATA_KEY?.trim()
+  if (fromEnv) {
+    const key = Buffer.from(fromEnv, 'base64')
+    if (key.length !== 32) throw new Error('DATA_KEY 必须是 base64 编码的 32 字节密钥')
+    return key
+  }
+  const keyPath = join(dataDir, 'secret.key')
+  if (existsSync(keyPath)) {
+    const key = Buffer.from(readFileSync(keyPath, 'utf8').trim(), 'base64')
+    if (key.length !== 32) throw new Error(`主密钥文件 ${keyPath} 已损坏，请恢复备份或重新配置 DATA_KEY`)
+    return key
+  }
+  const generated = randomBytes(32)
+  writeFileSync(keyPath, generated.toString('base64'), { mode: 0o600 })
+  console.log(`[haloquill] 已生成数据主密钥：${keyPath}（请随数据卷一起备份）`)
+  return generated
+}
+
+const dataKey = loadDataKey()
+const ENC_PREFIX = 'enc:v1:'
+
+/** 用主密钥加密单个字段值，带版本前缀便于后续算法升级。 */
+function seal(value) {
+  if (value === null || value === undefined) return null
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', dataKey, iv)
+  const encrypted = Buffer.concat([cipher.update(String(value), 'utf8'), cipher.final()])
+  return `${ENC_PREFIX}${iv.toString('base64')}:${cipher.getAuthTag().toString('base64')}:${encrypted.toString('base64')}`
+}
+
+/** 解密字段值；未加密的历史数据原样返回，便于平滑迁移。 */
+function unseal(value) {
+  if (typeof value !== 'string' || !value.startsWith(ENC_PREFIX)) return value
+  const [iv, tag, data] = value.slice(ENC_PREFIX.length).split(':')
+  const decipher = createDecipheriv('aes-256-gcm', dataKey, Buffer.from(iv, 'base64'))
+  decipher.setAuthTag(Buffer.from(tag, 'base64'))
+  return Buffer.concat([decipher.update(Buffer.from(data, 'base64')), decipher.final()]).toString('utf8')
+}
+
+/** 用户名查找键：HMAC 后存库，避免明文用户名被直接枚举。 */
+function usernameHash(username) {
+  return createHmac('sha256', dataKey).update(username.trim().toLowerCase()).digest('hex')
+}
 const db = new DatabaseSync(join(dataDir, 'pat-store.db'))
 db.exec(`
   PRAGMA journal_mode = WAL;
@@ -31,22 +82,45 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS pat_store (
     fingerprint TEXT PRIMARY KEY,
     username TEXT NOT NULL,
+    username_hash TEXT,
+    site_url TEXT,
     salt TEXT NOT NULL,
     iv TEXT NOT NULL,
     data TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
 `)
+// 兼容旧数据库：补充用于「用户名 → 站点域名」查找的 HMAC 字段。
+const patColumns = db.prepare("SELECT name FROM pragma_table_info('pat_store')").all()
+if (!patColumns.some((column) => column.name === 'site_url')) {
+  db.exec('ALTER TABLE pat_store ADD COLUMN site_url TEXT')
+}
+if (!patColumns.some((column) => column.name === 'username_hash')) {
+  db.exec('ALTER TABLE pat_store ADD COLUMN username_hash TEXT')
+}
 const selectPat = db.prepare('SELECT username, salt, iv, data, updated_at FROM pat_store WHERE fingerprint = ?')
+const selectBoundSite = db.prepare(`
+  SELECT username, site_url FROM pat_store
+  WHERE username_hash = ? AND site_url IS NOT NULL
+  ORDER BY updated_at DESC
+  LIMIT 1
+`)
 const upsertPat = db.prepare(`
-  INSERT INTO pat_store (fingerprint, username, salt, iv, data, updated_at)
-  VALUES (?, ?, ?, ?, ?, ?)
+  INSERT INTO pat_store (fingerprint, username, username_hash, site_url, salt, iv, data, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT(fingerprint) DO UPDATE SET
     username = excluded.username,
+    username_hash = excluded.username_hash,
+    site_url = COALESCE(excluded.site_url, pat_store.site_url),
     salt = excluded.salt,
     iv = excluded.iv,
     data = excluded.data,
     updated_at = excluded.updated_at
+`)
+const allPats = db.prepare('SELECT fingerprint, username, username_hash, site_url, salt, iv, data FROM pat_store')
+const updateMigratedPat = db.prepare(`
+  UPDATE pat_store SET username = ?, username_hash = ?, site_url = ?, salt = ?, iv = ?, data = ?
+  WHERE fingerprint = ?
 `)
 const deletePat = db.prepare('DELETE FROM pat_store WHERE fingerprint = ?')
 
@@ -74,6 +148,61 @@ const upsertAccountItem = db.prepare(`
 `)
 const deleteAccountItem = db.prepare('DELETE FROM account_data WHERE fingerprint = ? AND kind = ? AND item_key = ?')
 const deleteAccountAll = db.prepare('DELETE FROM account_data WHERE fingerprint = ?')
+const allAccountRows = db.prepare('SELECT fingerprint, kind, item_key, iv, data, updated_at FROM account_data')
+const updateAccountSecrets = db.prepare(`
+  UPDATE account_data SET iv = ?, data = ? WHERE fingerprint = ? AND kind = ? AND item_key = ?
+`)
+
+/** 启动时把历史明文行迁移为落盘加密，并补齐用户名 HMAC 查找键。 */
+function migrateSecretsAtRest() {
+  let migrated = 0
+  try {
+    for (const row of allPats.all()) {
+      if (row.username_hash && String(row.username).startsWith(ENC_PREFIX) && String(row.data).startsWith(ENC_PREFIX)) continue
+      const username = unseal(row.username)
+      updateMigratedPat.run(
+        seal(username),
+        usernameHash(username),
+        row.site_url == null ? null : seal(unseal(row.site_url)),
+        seal(unseal(row.salt)),
+        seal(unseal(row.iv)),
+        seal(unseal(row.data)),
+        row.fingerprint,
+      )
+      migrated += 1
+    }
+    for (const row of allAccountRows.all()) {
+      if (String(row.data).startsWith(ENC_PREFIX)) continue
+      updateAccountSecrets.run(seal(unseal(row.iv)), seal(unseal(row.data)), row.fingerprint, row.kind, row.item_key)
+      migrated += 1
+    }
+  } catch (error) {
+    throw new Error(`加密数据迁移失败（主密钥可能不匹配）：${error instanceof Error ? error.message : error}`)
+  }
+  if (migrated) console.log(`[haloquill] 已将 ${migrated} 条历史数据迁移为加密存储`)
+}
+migrateSecretsAtRest()
+
+/** 未完成首次配置（未绑定域名）的账号保留天数，超时自动移除，避免僵尸数据长期堆积。 */
+const UNCONFIGURED_TTL_DAYS = Number(process.env.UNCONFIGURED_TTL_DAYS ?? 30)
+const pruneUnconfigured = db.prepare('DELETE FROM pat_store WHERE site_url IS NULL AND updated_at < ?')
+const pruneOrphanData = db.prepare('DELETE FROM account_data WHERE fingerprint NOT IN (SELECT fingerprint FROM pat_store)')
+
+function pruneStaleAccounts() {
+  if (!Number.isFinite(UNCONFIGURED_TTL_DAYS) || UNCONFIGURED_TTL_DAYS <= 0) return
+  const cutoff = new Date(Date.now() - UNCONFIGURED_TTL_DAYS * 86_400_000).toISOString()
+  try {
+    const accounts = pruneUnconfigured.run(cutoff).changes
+    const orphans = pruneOrphanData.run().changes
+    if (accounts || orphans) {
+      console.log(`[haloquill] 已清理未完成配置账号 ${accounts} 个、孤立数据 ${orphans} 条`)
+    }
+  } catch (error) {
+    console.error('[haloquill] 清理过期账号失败', error)
+  }
+}
+pruneStaleAccounts()
+setInterval(pruneStaleAccounts, 6 * 60 * 60 * 1000).unref()
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -99,6 +228,35 @@ function securityHeaders(res) {
   res.setHeader('X-Content-Type-Options', 'nosniff')
   res.setHeader('X-Frame-Options', 'SAMEORIGIN')
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+}
+
+/** 简单的进程内限流：按来源 IP + 接口桶统计，防止账号查询与接口被爆破。 */
+const RATE_WINDOWS = new Map()
+
+function rateLimit(req, res, bucket, limit, windowMs = 60_000) {
+  const now = Date.now()
+  const ip = req.socket.remoteAddress ?? 'unknown'
+  const key = `${bucket}:${ip}`
+  let entry = RATE_WINDOWS.get(key)
+  if (!entry || now - entry.start >= windowMs) {
+    entry = { start: now, count: 0 }
+    RATE_WINDOWS.set(key, entry)
+  }
+  entry.count += 1
+  if (entry.count > limit) {
+    res.setHeader('Retry-After', String(Math.max(1, Math.ceil((windowMs - (now - entry.start)) / 1000))))
+    sendJson(res, 429, { error: 'too_many_requests', message: '请求过于频繁，请稍后再试' })
+    return false
+  }
+  // 来源很多时清理过期窗口，避免内存无限增长。
+  if (RATE_WINDOWS.size > 5000) {
+    for (const [entryKey, value] of RATE_WINDOWS) {
+      if (now - value.start >= windowMs) RATE_WINDOWS.delete(entryKey)
+    }
+  }
+  return true
 }
 
 function sendJson(res, status, body) {
@@ -181,10 +339,10 @@ async function handlePatApi(req, res, segments) {
       return
     }
     sendJson(res, 200, {
-      username: row.username,
-      salt: row.salt,
-      iv: row.iv,
-      data: row.data,
+      username: unseal(row.username),
+      salt: unseal(row.salt),
+      iv: unseal(row.iv),
+      data: unseal(row.data),
       updatedAt: row.updated_at,
     })
     return
@@ -197,10 +355,27 @@ async function handlePatApi(req, res, segments) {
       return
     }
     const username = requireString(body.username, 128, 'username')
+    if (/[\u0000-\u001f\u007f]/.test(username)) {
+      sendJson(res, 400, { error: 'username 不合法' })
+      return
+    }
+    // 站点域名用于下次同一用户名登录时自动定位账号，可选但新客户端都会带上。
+    const siteUrl = typeof body.siteUrl === 'string' && body.siteUrl.trim()
+      ? body.siteUrl.trim().slice(0, 512)
+      : null
     const salt = requireString(body.salt, 64, 'salt')
     const iv = requireString(body.iv, 64, 'iv')
     const data = requireString(body.data, 8192, 'data')
-    upsertPat.run(fingerprint, username, salt, iv, data, new Date().toISOString())
+    upsertPat.run(
+      fingerprint,
+      seal(username),
+      usernameHash(username),
+      siteUrl ? seal(siteUrl) : null,
+      seal(salt),
+      seal(iv),
+      seal(data),
+      new Date().toISOString(),
+    )
     res.writeHead(204, { 'Cache-Control': 'no-store' })
     res.end()
     return
@@ -214,6 +389,25 @@ async function handlePatApi(req, res, segments) {
   }
 
   sendJson(res, 405, { error: 'method_not_allowed' })
+}
+
+/** 按用户名查询已绑定的站点域名，用于登录时判断是否需要进入首次配置页。 */
+function handleAccountLookup(req, res, searchParams) {
+  if (req.method !== 'GET') {
+    sendJson(res, 405, { error: 'method_not_allowed' })
+    return
+  }
+  const username = (searchParams.get('username') ?? '').trim()
+  if (!username || username.length > 128) {
+    sendJson(res, 400, { error: 'username 不合法' })
+    return
+  }
+  const row = selectBoundSite.get(usernameHash(username))
+  if (!row || !row.site_url) {
+    sendJson(res, 404, { error: 'not_found' })
+    return
+  }
+  sendJson(res, 200, { username: unseal(row.username), siteUrl: unseal(row.site_url) })
 }
 
 function normalizeAccountItem(raw) {
@@ -246,8 +440,8 @@ async function handleAccountApi(req, res, segments) {
       items: rows.map((row) => ({
         kind: row.kind,
         key: row.item_key,
-        iv: row.iv,
-        data: row.data,
+        iv: unseal(row.iv),
+        data: unseal(row.data),
         updatedAt: row.updated_at,
       })),
     })
@@ -276,7 +470,7 @@ async function handleAccountApi(req, res, segments) {
     db.exec('BEGIN')
     try {
       for (const item of items) {
-        upsertAccountItem.run(fingerprint, item.kind, item.key, item.iv, item.data, item.updatedAt)
+        upsertAccountItem.run(fingerprint, item.kind, item.key, seal(item.iv), seal(item.data), item.updatedAt)
       }
       for (const entry of removed) {
         deleteAccountItem.run(fingerprint, entry.kind, entry.key)
@@ -357,18 +551,25 @@ function serveStatic(req, res, pathname) {
 const server = createServer((req, res) => {
   Promise.resolve()
     .then(() => {
-      let pathname
+      let url
       try {
-        pathname = new URL(req.url ?? '/', 'http://localhost').pathname
+        url = new URL(req.url ?? '/', 'http://localhost')
       } catch {
         throw httpError(400, '非法的请求路径')
       }
+      const pathname = url.pathname
       if (pathname === '/healthz') {
         sendText(res, 200, 'ok\n')
         return
       }
       if (pathname === '/app-api' || pathname.startsWith('/app-api/')) {
         const segments = pathname.split('/').filter(Boolean)
+        if (segments.length === 3 && segments[1] === 'account' && segments[2] === 'lookup') {
+          // 用户名查询最容易被用来枚举账号，单独收紧限流。
+          if (!rateLimit(req, res, 'lookup', 30)) return
+          return handleAccountLookup(req, res, url.searchParams)
+        }
+        if (!rateLimit(req, res, 'app-api', 120)) return
         if (segments.length === 3 && segments[1] === 'pat') {
           return handlePatApi(req, res, segments)
         }

@@ -8,7 +8,7 @@ import {
   maskToken,
   randomSalt,
 } from '../lib/crypto'
-import { fetchStoredPat, saveStoredPat, verifyHaloPassword, verifyPatToken } from '../lib/halo'
+import { HaloApiError, fetchStoredPat, lookupBoundAccount, saveStoredPat, verifyHaloPassword, verifyPatToken } from '../lib/halo'
 import { clearAccountSession, setAccountSession, syncAccountFromServer } from '../lib/accountSync'
 import { clearSessionKeys, loadSessionKey, saveSessionKey } from '../lib/sessionKeys'
 import { ACCOUNT_STORAGE_KEY, currentAccountOwner, normalizeSiteUrl } from '../lib/utils'
@@ -35,6 +35,10 @@ interface LoginInput {
   siteUrl: string
   username: string
   password: string
+}
+
+interface ConfigureInput extends LoginInput {
+  token: string
 }
 
 function readAccount(): AccountRecord | null {
@@ -157,6 +161,85 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  /** 查询服务器账号库：该用户名是否已绑定站点域名。 */
+  async function lookupSite(name: string): Promise<string | null> {
+    const username = name.trim()
+    if (!username) throw new Error('请输入 Halo 用户名')
+    const bound = await lookupBoundAccount(username)
+    return bound?.siteUrl ?? null
+  }
+
+  /**
+   * 首次配置：校验 PAT 与账号密码，绑定站点域名并把加密后的 PAT 保存到服务器。
+   * PAT 校验失败可区分「未配置 /halo-api 反向代理」与「令牌无效」。
+   */
+  async function configure(input: ConfigureInput): Promise<void> {
+    busy.value = true
+    try {
+      const normalized = normalizeSiteUrl(input.siteUrl)
+      if (!normalized) throw new Error('请输入 Halo 站点地址')
+      try {
+        new URL(normalized)
+      } catch {
+        throw new Error('站点地址格式不正确，请填写完整的 https:// 地址')
+      }
+      if (!globalThis.crypto?.subtle) throw new Error('当前环境不支持加密接口，请通过 HTTPS 访问本应用')
+      const name = input.username.trim()
+      if (!name) throw new Error('请输入 Halo 用户名')
+      if (!input.password) throw new Error('请输入 Halo 密码')
+      const pat = input.token.trim()
+      if (!pat) throw new Error('请输入个人访问令牌')
+
+      // 先验证 PAT：能提前暴露反向代理未配置、令牌无效等具体原因。
+      try {
+        await verifyPatToken(pat)
+      } catch (error) {
+        if (error instanceof HaloApiError && error.status === 401) {
+          throw new Error('个人访问令牌无效或已过期，请在 Halo 后台重新创建')
+        }
+        throw error
+      }
+      // 再校验 Halo 账号密码：错误时会明确提示「用户名或密码错误」。
+      await verifyHaloPassword(name, input.password)
+
+      const fingerprint = await accountFingerprint(normalized, name, input.password)
+      const salt = randomSalt()
+      const key = await deriveKey(input.password, salt)
+      const payload = await encryptText(pat, key)
+
+      // 先写入服务器绑定，失败则不进入登录态，避免出现「本地能登、换设备找不到」的状态。
+      try {
+        await saveStoredPat(fingerprint, name, { salt, iv: payload.iv, data: payload.data }, normalized)
+      } catch (error) {
+        throw new Error(error instanceof Error ? `配置写入服务器失败：${error.message}` : '配置写入服务器失败')
+      }
+
+      writeEncryptedPat({ iv: payload.iv, data: payload.data, salt, updatedAt: Date.now() })
+      writeAccount({ siteUrl: normalized, username: name, salt, fingerprint })
+      sessionKey = key
+      lookupFingerprint = fingerprint
+      siteUrl.value = normalized
+      username.value = name
+      token.value = pat
+      loggedIn.value = true
+
+      try {
+        await saveSessionKey(currentAccountOwner(), key)
+      } catch {
+        // 存储失败时退化为每次刷新重新登录
+      }
+
+      useSettingsStore().setSession(normalized, pat)
+      setAccountSession(key, fingerprint)
+
+      const { useDraftStore } = await import('./drafts')
+      useDraftStore().reset()
+      void syncAccountFromServer().catch(() => undefined)
+    } finally {
+      busy.value = false
+    }
+  }
+
   async function saveToken(candidate: string): Promise<{ synced: boolean; warning?: string }> {
     if (!loggedIn.value || !sessionKey) throw new Error('登录状态已失效，请重新登录')
     const value = candidate.trim()
@@ -176,7 +259,7 @@ export const useAuthStore = defineStore('auth', () => {
         salt: account.salt,
         iv: payload.iv,
         data: payload.data,
-      })
+      }, account.siteUrl)
       return { synced: true }
     } catch (error) {
       return {
@@ -251,6 +334,8 @@ export const useAuthStore = defineStore('auth', () => {
     needsToken,
     busy,
     login,
+    lookupSite,
+    configure,
     restore,
     saveToken,
     logout,

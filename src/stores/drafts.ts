@@ -397,7 +397,7 @@ export const useDraftStore = defineStore('drafts', () => {
       scheduleAccountPush()
       lastSyncAt.value = Date.now()
       loading?.close()
-      if (feedback) showSuccessToast(publish ? '文章已发布，已从本地草稿移出' : '已同步到 Halo')
+      if (feedback) showSuccessToast(publish ? '文章已发布，已从草稿移出' : '已同步到 Halo')
       return true
     } catch (error) {
       const message = errorMessage(error)

@@ -302,6 +302,30 @@ export interface StoredPatRecord {
   data: string
 }
 
+export interface BoundAccount {
+  username: string
+  siteUrl: string
+}
+
+/** 服务器上是否已为该用户名绑定站点域名（用于登录时跳过首次配置）。 */
+export async function lookupBoundAccount(username: string): Promise<BoundAccount | null> {
+  const name = username.trim()
+  if (!name) return null
+  let response: Response
+  try {
+    response = await fetch(`${APP_API_BASE}/account/lookup?username=${encodeURIComponent(name)}`, {
+      headers: { Accept: 'application/json' },
+    })
+  } catch {
+    throw appApiUnavailable()
+  }
+  if (response.status === 404) return null
+  if (!response.ok) throw new HaloApiError(`查询账号绑定失败（${response.status}）`, response.status)
+  const body = await response.json().catch(() => null) as Partial<BoundAccount> | null
+  if (!body || typeof body.siteUrl !== 'string' || !body.siteUrl) return null
+  return { username: typeof body.username === 'string' ? body.username : name, siteUrl: body.siteUrl }
+}
+
 function appApiUnavailable(): HaloApiError {
   return new HaloApiError('无法连接 Lite Writer 数据服务，请确认 server 已启动并配置 /app-api 反向代理')
 }
@@ -326,13 +350,14 @@ export async function saveStoredPat(
   fingerprint: string,
   username: string,
   payload: StoredPatRecord,
+  siteUrl?: string,
 ): Promise<void> {
   let response: Response
   try {
     response = await fetch(`${APP_API_BASE}/pat/${fingerprint}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ username, salt: payload.salt, iv: payload.iv, data: payload.data }),
+      body: JSON.stringify({ username, siteUrl, salt: payload.salt, iv: payload.iv, data: payload.data }),
     })
   } catch {
     throw appApiUnavailable()

@@ -21,6 +21,8 @@ declare module 'vue' {
     SearchReplacePanel: typeof import('./components/SearchReplacePanel.vue')['default']
     SyncStatus: typeof import('./components/SyncStatus.vue')['default']
     TableInsertControls: typeof import('./components/TableInsertControls.vue')['default']
+    UpdateGuide: typeof import('./components/UpdateGuide.vue')['default']
+    UpdatePrompt: typeof import('./components/UpdatePrompt.vue')['default']
     VanActionSheet: typeof import('vant/es')['ActionSheet']
     VanCheckbox: typeof import('vant/es')['Checkbox']
     VanCheckboxGroup: typeof import('vant/es')['CheckboxGroup']
