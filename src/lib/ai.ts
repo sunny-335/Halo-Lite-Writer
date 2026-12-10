@@ -1,5 +1,6 @@
-import type { AiProvider, AiProviderKind, AiSettings } from '../types'
+import type { AiModelLimit, AiProvider, AiProviderKind, AiSettings } from '../types'
 import { ACCOUNT_STORAGE_KEY } from './utils'
+import { fromBase64, toBase64 } from './crypto'
 
 /** 当前账号指纹，用作服务器端 AI 配置的归属标识；未登录时返回 null。 */
 export function currentAiOwner(): string | null {
@@ -253,18 +254,48 @@ async function requestDirect(provider: AiProvider, payload: ChatPayload, signal?
   }
 }
 
+/** 粗略估算 tokens：中文按 1 字 1 token，其它字符按 4 字符 1 token。 */
+function estimateTokens(text: string): number {
+  let cjk = 0
+  let other = 0
+  for (const char of text) {
+    if (/[\u3400-\u9fff\uf900-\ufaff]/.test(char)) cjk += 1
+    else other += 1
+  }
+  return Math.ceil(cjk + other / 4)
+}
+
 /** 调用 OpenAI 兼容的对话补全接口。 */
 export async function chatCompletion(provider: AiProvider, messages: ChatMessage[], options: ChatOptions = {}): Promise<string> {
   if (!provider.baseUrl.trim()) throw new Error('请先在设置中配置 AI 接口地址')
   if (!provider.apiKey.trim() && !provider.hasKey) throw new Error('请先在设置中填写 API Key')
   if (!provider.model.trim()) throw new Error('请先在设置中填写模型名称')
 
+  const outputLimit = provider.modelLimits?.[provider.model.trim()]?.output
+  const requestedTokens = options.maxTokens
+  const maxTokens = typeof outputLimit === 'number' && outputLimit > 0 && typeof requestedTokens === 'number'
+    ? Math.max(16, Math.min(requestedTokens, outputLimit))
+    : requestedTokens
+
   const payload: ChatPayload = {
     model: provider.model.trim(),
     messages,
     temperature: options.temperature,
-    max_tokens: options.maxTokens,
+    max_tokens: maxTokens,
     stream: false,
+  }
+
+  // 已知上下文窗口时提前拦截超长请求，避免上游返回晦涩的 400 错误。
+  const inputLimit = provider.modelLimits?.[provider.model.trim()]?.input
+  if (typeof inputLimit === 'number' && inputLimit > 0) {
+    const estimated = messages.reduce((sum, message) => sum + estimateTokens(message.content) + 4, 0)
+    const budget = inputLimit - (typeof maxTokens === 'number' ? maxTokens : 0)
+    if (budget <= 0) {
+      throw new Error(`当前模型上下文仅 ${inputLimit} tokens，放不下所需输出长度，请换用更大的模型`)
+    }
+    if (estimated > budget) {
+      throw new Error(`内容约 ${estimated} tokens，超出当前模型剩余上下文（${budget} tokens），请换用上下文更大的模型或分段处理`)
+    }
   }
 
   // 密钥已保存到本地服务器时只传供应商 ID，由服务器直接请求上游，密钥不回传浏览器。
@@ -296,35 +327,98 @@ export async function testAiProvider(provider: AiProvider): Promise<string> {
   ], { temperature: 0, maxTokens: 16 })
 }
 
+/** 服务器传输公钥缓存：只在当前页面内存中保存，避免每次上传都请求。 */
+let aiTransportKey: CryptoKey | null = null
+
+async function getAiTransportKey(): Promise<CryptoKey> {
+  if (aiTransportKey) return aiTransportKey
+  const response = await fetch('/app-api/ai/public-key', { headers: { Accept: 'application/json' } })
+  if (!response.ok) throw new Error('无法获取服务器加密公钥，请确认本地服务器已更新到最新版本')
+  const body = await response.json().catch(() => null) as { publicKey?: string } | null
+  if (!body?.publicKey) throw new Error('服务器没有提供加密公钥')
+  aiTransportKey = await crypto.subtle.importKey(
+    'spki',
+    fromBase64(body.publicKey) as unknown as BufferSource,
+    { name: 'RSA-OAEP', hash: 'SHA-256' },
+    false,
+    ['encrypt'],
+  )
+  return aiTransportKey
+}
+
+export interface AiEncryptedPayload {
+  key: string
+  iv: string
+  tag: string
+  data: string
+}
+
+/**
+ * 上传 AI 配置前加密：AES-GCM 加密内容，RSA-OAEP 加密临时密钥。
+ * 只有本地服务器持有私钥，请求体即使被日志记录也无法还原 API Key。
+ */
+export async function encryptAiPayload(payload: unknown): Promise<AiEncryptedPayload> {
+  if (!globalThis.crypto?.subtle) throw new Error('当前环境不支持加密接口，请通过 HTTPS 访问本应用')
+  const publicKey = await getAiTransportKey()
+  const aesKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt'])
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const cipher = new Uint8Array(await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    aesKey,
+    new TextEncoder().encode(JSON.stringify(payload)),
+  ))
+  const tag = cipher.slice(cipher.length - 16)
+  const data = cipher.slice(0, cipher.length - 16)
+  const rawKey = new Uint8Array(await crypto.subtle.exportKey('raw', aesKey))
+  const wrapped = new Uint8Array(await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, publicKey, rawKey))
+  return { key: toBase64(wrapped), iv: toBase64(iv), tag: toBase64(tag), data: toBase64(data) }
+}
+
+export interface ProviderModelResult {
+  models: string[]
+  /** 模型 id → 最大输入/输出 tokens（供应商提供时） */
+  limits: Record<string, AiModelLimit>
+}
+
 /**
  * 读取供应商的可用模型列表（OpenAI 兼容的 /models 接口）。
  * 优先走本地服务器代理（密钥只存在服务器时也能用，且不受跨域限制），
  * 代理不可用时退回浏览器直连。
  */
-export async function fetchProviderModels(provider: AiProvider): Promise<string[]> {
+export async function fetchProviderModels(provider: AiProvider): Promise<ProviderModelResult> {
   if (!provider.baseUrl.trim()) throw new Error('请先填写接口地址')
   const apiKey = provider.apiKey.trim()
   const serverProvider = Boolean(provider.hasKey && !apiKey)
   const owner = serverProvider ? currentAiOwner() : null
   if (serverProvider && !owner) throw new Error('登录状态已失效，请重新登录后再获取模型')
 
+  // 本机临时密钥同样加密后才上传，请求体中不出现明文。
+  let proxyBody: string | null = null
+  if (serverProvider) {
+    proxyBody = JSON.stringify({ owner, providerId: provider.id })
+  } else if (apiKey) {
+    proxyBody = await encryptAiPayload({ baseUrl: provider.baseUrl, apiKey })
+      .then((encrypted) => JSON.stringify({ encrypted }))
+      .catch(() => null)
+  }
+
   let proxyError: Error | null = null
-  try {
-    const response = await fetch('/app-api/ai/models', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(serverProvider
-        ? { owner, providerId: provider.id }
-        : { baseUrl: provider.baseUrl, apiKey }),
-    })
-    if (response.ok) return extractModelIds(await response.json().catch(() => null))
-    const body = await response.clone().json().catch(() => null) as { error?: string; message?: string } | null
-    // 代理未部署（静态部署）或域名不在白名单时才退回直连，其它错误直接提示。
-    const canFallback = response.status === 404 || response.status === 405
-      || (response.status === 403 && body?.error === 'host_not_allowed')
-    if (!canFallback) proxyError = new Error(body?.message ?? '读取模型列表失败，请检查接口地址与密钥')
-  } catch {
-    // 网络异常时尝试直连
+  if (proxyBody) {
+    try {
+      const response = await fetch('/app-api/ai/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: proxyBody,
+      })
+      if (response.ok) return parseProviderModels(await response.json().catch(() => null))
+      const body = await response.clone().json().catch(() => null) as { error?: string; message?: string } | null
+      // 代理未部署（静态部署）或域名不在白名单时才退回直连，其它错误直接提示。
+      const canFallback = response.status === 404 || response.status === 405
+        || (response.status === 403 && body?.error === 'host_not_allowed')
+      if (!canFallback) proxyError = new Error(body?.message ?? '读取模型列表失败，请检查接口地址与密钥')
+    } catch {
+      // 网络异常时尝试直连
+    }
   }
   if (proxyError) throw proxyError
   if (serverProvider) throw new Error('本地服务器未启用 AI 代理，无法读取已保存密钥对应的模型列表')
@@ -338,25 +432,61 @@ export async function fetchProviderModels(provider: AiProvider): Promise<string[
       ? '读取模型列表失败：API Key 无效或没有权限'
       : `读取模型列表失败（${response.status}）`)
   }
-  return extractModelIds(await response.json().catch(() => null))
+  return parseProviderModels(await response.json().catch(() => null))
 }
 
-function extractModelIds(payload: unknown): string[] {
-  if (!payload || typeof payload !== 'object') return []
+/** 非对话模型关键字：视频、音频、图片、向量等模型不能用于写作。 */
+const NON_CHAT_MODEL = /(audio|video|tts|speech|whisper|transcri|\basr\b|realtime|embed(ding)?|rerank|moderation|image|dall-e|flux|stable-diffusion|sora|kling|veo|seedance|movie|musicgen|suno)/i
+
+function positiveNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined
+}
+
+/** 从模型条目里尽力读取上下文窗口与最大输出 tokens。 */
+function limitOf(entry: Record<string, unknown>): AiModelLimit {
+  const top = entry.top_provider && typeof entry.top_provider === 'object'
+    ? entry.top_provider as Record<string, unknown>
+    : null
+  const input = positiveNumber(entry.context_length)
+    ?? positiveNumber(entry.max_context_length)
+    ?? positiveNumber(entry.context_window)
+    ?? positiveNumber(entry.max_input_tokens)
+    ?? positiveNumber(entry.max_context_tokens)
+    ?? (top ? positiveNumber(top.context_length) : undefined)
+  const output = positiveNumber(entry.max_output_tokens)
+    ?? positiveNumber(entry.max_completion_tokens)
+    ?? positiveNumber(entry.max_tokens)
+    ?? (top ? positiveNumber(top.max_completion_tokens) ?? positiveNumber(top.max_output_tokens) : undefined)
+  return { input, output }
+}
+
+/** 解析模型列表：过滤视频/音频等非对话模型，并收集长度限制。 */
+export function parseProviderModels(payload: unknown): ProviderModelResult {
+  const result: ProviderModelResult = { models: [], limits: {} }
+  if (!payload || typeof payload !== 'object') return result
   const record = payload as Record<string, unknown>
   const list = Array.isArray(record.data)
     ? record.data
     : Array.isArray(record.models) ? record.models : []
-  const ids = list.map((item) => {
-    if (typeof item === 'string') return item.trim()
-    if (item && typeof item === 'object') {
-      const entry = item as Record<string, unknown>
-      const id = entry.id ?? entry.name ?? entry.model
-      return typeof id === 'string' ? id.trim() : ''
+  for (const item of list) {
+    let id = ''
+    let entry: Record<string, unknown> | null = null
+    if (typeof item === 'string') {
+      id = item.trim()
+    } else if (item && typeof item === 'object') {
+      entry = item as Record<string, unknown>
+      const value = entry.id ?? entry.name ?? entry.model
+      id = typeof value === 'string' ? value.trim() : ''
     }
-    return ''
-  }).filter(Boolean)
-  return [...new Set(ids)].slice(0, 200)
+    if (!id || NON_CHAT_MODEL.test(id) || result.models.includes(id)) continue
+    result.models.push(id)
+    if (entry) {
+      const limit = limitOf(entry)
+      if (limit.input || limit.output) result.limits[id] = limit
+    }
+    if (result.models.length >= 200) break
+  }
+  return result
 }
 
 /** 从模型输出里提取 JSON，兼容 ```json 代码块与前后说明文字。 */

@@ -29,6 +29,11 @@
                 <span v-if="row.depth" class="text-[10px] text-zinc-400">回复 @{{ replyTarget(row) }}</span>
               </div>
               <p class="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-zinc-600">{{ row.view.text }}</p>
+              <div v-if="row.view.images.length" class="mt-1.5 flex flex-wrap gap-1.5">
+                <a v-for="src in row.view.images" :key="src" :href="src" target="_blank" rel="noopener noreferrer" class="block h-16 w-16 overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50">
+                  <img :src="src" alt="评论图片" class="h-full w-full object-cover" loading="lazy" />
+                </a>
+              </div>
               <div class="mt-1 flex items-center gap-1">
                 <button type="button" class="reply-action" @click="openReply(row)">
                   <Reply :size="12" /> 回复
@@ -51,12 +56,30 @@
         class="mt-3 w-full resize-none rounded-xl border border-zinc-200 px-3 py-2 text-sm outline-none focus:border-zinc-500"
         placeholder="写下回复…"
       />
+      <div v-if="replyImages.length || uploadingImages" class="mt-2 flex flex-wrap gap-2">
+        <div v-for="(src, index) in replyImages" :key="src" class="relative h-16 w-16 overflow-hidden rounded-lg border border-zinc-200">
+          <img :src="src" alt="待发送图片" class="h-full w-full object-cover" />
+          <button type="button" class="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-black/60 text-white" aria-label="移除图片" @click="replyImages.splice(index, 1)">
+            <X :size="10" />
+          </button>
+        </div>
+        <div v-if="uploadingImages" class="flex h-16 w-16 items-center justify-center rounded-lg border border-dashed border-zinc-300">
+          <van-loading size="14" />
+        </div>
+      </div>
+      <div class="mt-2 flex items-center justify-between">
+        <button type="button" class="flex h-8 items-center gap-1 rounded-lg border border-zinc-200 px-2.5 text-[11px] text-zinc-600 transition hover:bg-zinc-50 disabled:opacity-40" :disabled="uploadingImages > 0 || replyImages.length >= 4" @click="replyImageInput?.click()">
+          <ImagePlus :size="13" /> 图片
+        </button>
+        <span class="text-[11px] text-zinc-400">最多 4 张，已选 {{ replyImages.length }}</span>
+      </div>
+      <input ref="replyImageInput" type="file" accept="image/*" multiple class="hidden" @change="onPickImages" />
       <div class="mt-3 flex justify-end gap-2">
         <button type="button" class="h-9 rounded-lg border border-zinc-200 px-4 text-xs text-zinc-600" @click="replyVisible = false">取消</button>
         <button
           type="button"
           class="h-9 rounded-lg bg-zinc-900 px-4 text-xs font-medium text-white disabled:opacity-40"
-          :disabled="replying || !replyText.trim()"
+          :disabled="replying || uploadingImages > 0 || (!replyText.trim() && !replyImages.length)"
           @click="submitReply"
         >
           {{ replying ? '发送中…' : '回复' }}
@@ -69,11 +92,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { showFailToast, showSuccessToast } from 'vant'
-import { MessageSquare, Reply, X } from 'lucide-vue-next'
+import { MessageSquare, ImagePlus, Reply, X } from 'lucide-vue-next'
 import { fetchSubjectComments, replyComment } from '../lib/comments'
 import type { CommentView } from '../lib/comments'
 import { useSettingsStore } from '../stores/settings'
 import { formatDate } from '../lib/utils'
+import { uploadAttachment } from '../lib/uploader'
 
 const props = withDefaults(defineProps<{
   show: boolean
@@ -172,17 +196,51 @@ const replyVisible = ref(false)
 const replyRow = ref<Row | null>(null)
 const replyText = ref('')
 const replying = ref(false)
+/** 回复图片：上传到 Halo 附件库后随回复一起提交。 */
+const replyImages = ref<string[]>([])
+const uploadingImages = ref(0)
+const replyImageInput = ref<HTMLInputElement | null>(null)
 
 function openReply(row: Row): void {
   replyRow.value = row
   replyText.value = ''
+  replyImages.value = []
   replyVisible.value = true
+}
+
+/** 选择并上传回复图片（最多 4 张）。 */
+async function onPickImages(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? []).filter((file) => file.type.startsWith('image/'))
+  input.value = ''
+  if (!files.length) return
+  if (!settings.isConfigured) {
+    showFailToast('请先在设置中完成 Halo 站点与令牌配置')
+    return
+  }
+  const remaining = 4 - replyImages.value.length - uploadingImages.value
+  if (remaining <= 0) {
+    showFailToast('最多上传 4 张图片')
+    return
+  }
+  const picked = files.slice(0, remaining)
+  uploadingImages.value += picked.length
+  for (const file of picked) {
+    try {
+      const url = await uploadAttachment(file, settings.config)
+      replyImages.value = [...replyImages.value, url]
+    } catch (error) {
+      showFailToast(error instanceof Error ? error.message : '图片上传失败')
+    } finally {
+      uploadingImages.value = Math.max(0, uploadingImages.value - 1)
+    }
+  }
 }
 
 async function submitReply(): Promise<void> {
   const target = replyRow.value
   const text = replyText.value.trim()
-  if (!target || !text) return
+  if (!target || uploadingImages.value > 0 || (!text && !replyImages.value.length)) return
   if (!settings.isConfigured) {
     showFailToast('请先在设置中完成 Halo 站点与令牌配置')
     return
@@ -192,7 +250,8 @@ async function submitReply(): Promise<void> {
     // 回复某条回复时带上 quoteReply，站点会展示为「回复 @某人」；
     // 直接回复顶层评论时不传。
     const quote = target.depth > 0 ? target.view.name : ''
-    await replyComment(topCommentName(target), text, settings.config, quote)
+    await replyComment(topCommentName(target), text, settings.config, quote, replyImages.value)
+    replyImages.value = []
     replyVisible.value = false
     showSuccessToast('已回复')
     emit('replied')

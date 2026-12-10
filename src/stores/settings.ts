@@ -79,6 +79,13 @@ function persist(config: HaloSettings): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(payload))
 }
 
+/** 配置变化后触发账号级同步（延迟合并推送）。 */
+function notifyConfigChange(): void {
+  void import('../lib/accountSync')
+    .then(({ scheduleAccountPush }) => scheduleAccountPush())
+    .catch(() => undefined)
+}
+
 export const useSettingsStore = defineStore('settings', () => {
   const config = ref<HaloSettings>(loadSettings())
   const exportNameFields = ref<ExportNameField[]>(loadExportNameFields())
@@ -94,6 +101,7 @@ export const useSettingsStore = defineStore('settings', () => {
     } catch {
       // 忽略写入失败
     }
+    notifyConfigChange()
   }
 
   function validate(candidate: HaloSettings): HaloSettings {
@@ -115,11 +123,13 @@ export const useSettingsStore = defineStore('settings', () => {
   function save(candidate: HaloSettings): void {
     config.value = validate(candidate)
     persist(config.value)
+    notifyConfigChange()
   }
 
   function update(patch: Partial<Omit<HaloSettings, 'token'>>): void {
     config.value = validate({ ...config.value, ...patch })
     persist(config.value)
+    notifyConfigChange()
   }
 
   function setSession(siteUrl: string, token: string): void {

@@ -2,7 +2,9 @@ import { db, saveDraftRecord } from '../db'
 import { decryptText, encryptText } from './crypto'
 import { fetchAccountData, pushAccountData, type AccountItem } from './halo'
 import { currentAccountOwner } from './utils'
-import type { Draft, ShortcutMap } from '../types'
+import type { Draft, LoadMode, ShortcutMap } from '../types'
+import type { ExportNameField } from './markdown'
+import type { SyncedAiConfig } from '../stores/ai'
 
 /**
  * 账号级云同步：把「配置 + 本地草稿」以 AES-GCM 密文同步到程序服务器，
@@ -20,6 +22,16 @@ interface SyncSession {
 interface PushIndex {
   configStamp: number
   drafts: Record<string, number>
+}
+
+/** 账号级同步的配置结构：只包含与设备无关的用户设置，不含站点令牌与 AI 密钥。 */
+interface SyncedConfig {
+  storagePolicy?: string
+  shortcuts?: ShortcutMap
+  loadMode?: LoadMode
+  exportNameFields?: ExportNameField[]
+  theme?: string
+  ai?: SyncedAiConfig
 }
 
 const PUSH_DELAY = 4000
@@ -92,12 +104,37 @@ async function pushOnce(): Promise<void> {
     items.push({ kind: 'draft', key: draft.id, iv: payload.iv, data: payload.data, updatedAt: draft.updatedAt })
   }
 
-  // 配置单独一条，仅同步与设备无关的设置（站点地址由登录决定、令牌单独加密保存）。
+  // 配置单独一条：同步所有与设备无关的设置。站点地址由登录决定，令牌与 AI 密钥单独加密保存。
   const { useSettingsStore } = await import('../stores/settings')
+  const { useAiStore } = await import('../stores/ai')
+  const { useThemeStore } = await import('../stores/theme')
   const settings = useSettingsStore()
-  const config = {
+  const aiSettings = useAiStore().settings
+  const config: SyncedConfig = {
     storagePolicy: settings.config.storagePolicy,
     shortcuts: settings.config.shortcuts,
+    loadMode: settings.config.loadMode,
+    exportNameFields: settings.exportNameFields,
+    theme: useThemeStore().mode,
+    ai: {
+      enabled: aiSettings.enabled,
+      activeProviderId: aiSettings.activeProviderId,
+      // 密钥只保存在 AI 专用加密存储里，这里仅同步供应商元信息。
+      providers: aiSettings.providers.map((provider) => ({
+        id: provider.id,
+        name: provider.name,
+        kind: provider.kind,
+        baseUrl: provider.baseUrl,
+        model: provider.model,
+        models: provider.models,
+        modelLimits: provider.modelLimits,
+        hasKey: provider.hasKey,
+      })),
+      temperature: aiSettings.temperature,
+      maxTokens: aiSettings.maxTokens,
+      keepVoice: aiSettings.keepVoice,
+      deAi: aiSettings.deAi,
+    },
   }
   const configStamp = index.configStamp || 0
   const encodedConfig = JSON.stringify(config)
@@ -177,21 +214,24 @@ export async function pullAccountState(): Promise<boolean> {
 
     // 配置：只有在其它设备比本机更晚推送时才覆盖，避免把本机设置改回去。
     if (item.updatedAt <= index.configStamp) continue
-    let config: { storagePolicy?: string; shortcuts?: ShortcutMap } | null = null
+    let config: SyncedConfig | null = null
     try {
-      config = JSON.parse(plain) as { storagePolicy?: string; shortcuts?: ShortcutMap }
+      config = JSON.parse(plain) as SyncedConfig
     } catch {
       continue
     }
     if (!config) continue
     const { useSettingsStore } = await import('../stores/settings')
     const settings = useSettingsStore()
-    const patch: { storagePolicy?: string; shortcuts?: ShortcutMap } = {}
+    const patch: { storagePolicy?: string; shortcuts?: ShortcutMap; loadMode?: LoadMode } = {}
     if (typeof config.storagePolicy === 'string' && config.storagePolicy !== settings.config.storagePolicy) {
       patch.storagePolicy = config.storagePolicy
     }
     if (config.shortcuts && typeof config.shortcuts === 'object') {
       patch.shortcuts = { ...settings.config.shortcuts, ...config.shortcuts }
+    }
+    if (config.loadMode === 'scroll' || config.loadMode === 'click') {
+      patch.loadMode = config.loadMode
     }
     if (Object.keys(patch).length) {
       try {
@@ -201,7 +241,27 @@ export async function pullAccountState(): Promise<boolean> {
         // 校验失败时忽略远端配置
       }
     }
+    if (Array.isArray(config.exportNameFields) && config.exportNameFields.length) {
+      settings.setExportNameFields(config.exportNameFields)
+      changed = true
+    }
+    if (config.theme === 'system' || config.theme === 'light' || config.theme === 'dark' || config.theme === 'auto') {
+      const { useThemeStore } = await import('../stores/theme')
+      useThemeStore().setMode(config.theme)
+      changed = true
+    }
+    if (config.ai && typeof config.ai === 'object') {
+      const { useAiStore } = await import('../stores/ai')
+      useAiStore().applySyncedConfig(config.ai)
+      changed = true
+    }
     index.configStamp = item.updatedAt
+    // 记录已应用的配置快照，避免本机随后把同样的配置再推一次。
+    try {
+      localStorage.setItem(`${indexKey(active.fingerprint)}:config`, JSON.stringify(config))
+    } catch {
+      // ignore
+    }
   }
 
   // 彻底删除跨端传播：服务器已不存在、但本机索引里曾同步过的草稿，说明在其它端被彻底删除，本机也清除。
@@ -224,10 +284,13 @@ export async function pullAccountState(): Promise<boolean> {
 /** 合并远端数据后刷新草稿列表。 */
 export async function syncAccountFromServer(): Promise<boolean> {
   const changed = await pullAccountState()
-  if (!changed) return false
-  const { useDraftStore } = await import('../stores/drafts')
-  await useDraftStore().refreshList()
-  return true
+  if (changed) {
+    const { useDraftStore } = await import('../stores/drafts')
+    await useDraftStore().refreshList()
+  }
+  // 登录后补一次配置推送：让新版本新增的配置项（加载方式、AI 设置等）尽快上传到账号。
+  scheduleAccountPush()
+  return changed
 }
 
 async function runPush(): Promise<void> {

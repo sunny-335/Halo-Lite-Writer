@@ -82,6 +82,10 @@ export const useThemeStore = defineStore('theme', () => {  const isDark = comput
       // ignore
     }
     apply(resolve())
+    // 主题也属于用户配置，随账号同步到其它设备。
+    void import('../lib/accountSync')
+      .then(({ scheduleAccountPush }) => scheduleAccountPush())
+      .catch(() => undefined)
   }
 
   return { mode, isDark, setMode }

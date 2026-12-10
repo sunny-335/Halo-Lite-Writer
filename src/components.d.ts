@@ -21,6 +21,7 @@ declare module 'vue' {
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SearchReplacePanel: typeof import('./components/SearchReplacePanel.vue')['default']
+    SyncCompareDialog: typeof import('./components/SyncCompareDialog.vue')['default']
     SyncStatus: typeof import('./components/SyncStatus.vue')['default']
     TableInsertControls: typeof import('./components/TableInsertControls.vue')['default']
     UpdateGuide: typeof import('./components/UpdateGuide.vue')['default']

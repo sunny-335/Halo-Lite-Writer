@@ -86,6 +86,14 @@ export type AiProviderKind =
   | 'bigmodel' | 'qianfan' | 'volcengine' | 'minimax' | 'tokenhub' | 'spark'
   | 'stepfun' | 'ling' | 'intern' | 'custom'
 
+/** 模型长度限制（tokens），来自供应商 /models 接口，未知时为 undefined。 */
+export interface AiModelLimit {
+  /** 最大输入（上下文窗口） */
+  input?: number
+  /** 最大输出 tokens */
+  output?: number
+}
+
 export interface AiProvider {
   id: string
   name: string
@@ -96,6 +104,8 @@ export interface AiProvider {
   model: string
   /** 可选模型候选，来自预设或手动补充 */
   models: string[]
+  /** 每个模型的长度限制，随模型列表自动获取 */
+  modelLimits?: Record<string, AiModelLimit>
   /** 密钥已保存在本地服务器（浏览器不回传密钥，聊天由服务器直接发起） */
   hasKey?: boolean
 }

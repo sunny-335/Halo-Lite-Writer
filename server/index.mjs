@@ -1,5 +1,15 @@
 import { createServer } from 'node:http'
-import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto'
+import {
+  constants as cryptoConstants,
+  createCipheriv,
+  createDecipheriv,
+  createHmac,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  privateDecrypt,
+  randomBytes,
+} from 'node:crypto'
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -52,6 +62,56 @@ function loadDataKey() {
 
 const dataKey = loadDataKey()
 const ENC_PREFIX = 'enc:v1:'
+
+/**
+ * AI 配置上传的传输密钥对：浏览器用公钥加密请求体，只有本服务器能解密。
+ * 私钥落盘到数据目录（0600），即使请求日志或代理记录了请求体，也拿不到明文 API Key。
+ */
+function loadAiTransportKey() {
+  const keyPath = join(dataDir, 'ai-transport.key')
+  if (existsSync(keyPath)) {
+    try {
+      const privateKey = createPrivateKey({
+        key: Buffer.from(readFileSync(keyPath, 'utf8').trim(), 'base64'),
+        format: 'der',
+        type: 'pkcs8',
+      })
+      const publicKey = createPublicKey(privateKey).export({ format: 'der', type: 'spki' })
+      return { privateKey, publicKey: Buffer.from(publicKey).toString('base64') }
+    } catch (error) {
+      throw new Error(`AI 传输密钥文件 ${keyPath} 已损坏：${error instanceof Error ? error.message : error}`)
+    }
+  }
+  const pair = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'der' },
+    privateKeyEncoding: { type: 'pkcs8', format: 'der' },
+  })
+  writeFileSync(keyPath, pair.privateKey.toString('base64'), { mode: 0o600 })
+  return {
+    privateKey: createPrivateKey({ key: pair.privateKey, format: 'der', type: 'pkcs8' }),
+    publicKey: pair.publicKey.toString('base64'),
+  }
+}
+
+const aiTransportKeys = loadAiTransportKey()
+
+/** 解密浏览器上传的 AI 配置：RSA-OAEP 解出 AES 密钥，再 AES-GCM 解出 JSON。 */
+function decryptAiUpload(envelope) {
+  if (!envelope || typeof envelope !== 'object') throw new Error('缺少加密数据')
+  const { key, iv, tag, data } = envelope
+  if ([key, iv, tag, data].some((value) => typeof value !== 'string' || !value)) {
+    throw new Error('加密数据格式不正确')
+  }
+  const aesKey = privateDecrypt(
+    { key: aiTransportKeys.privateKey, padding: cryptoConstants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' },
+    Buffer.from(key, 'base64'),
+  )
+  const decipher = createDecipheriv('aes-256-gcm', aesKey, Buffer.from(iv, 'base64'))
+  decipher.setAuthTag(Buffer.from(tag, 'base64'))
+  const plain = Buffer.concat([decipher.update(Buffer.from(data, 'base64')), decipher.final()]).toString('utf8')
+  return JSON.parse(plain)
+}
 
 /** 用主密钥加密单个字段值，带版本前缀便于后续算法升级。 */
 function seal(value) {
@@ -481,7 +541,7 @@ async function handleAiProviders(req, res, url) {
     return
   }
 
-  const body = await readJson(req, 256 * 1024)
+  const body = await readJson(req, 1024 * 1024)
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     sendJson(res, 400, { error: 'invalid_body', message: '请求体必须是 JSON 对象' })
     return
@@ -491,7 +551,20 @@ async function handleAiProviders(req, res, url) {
     sendJson(res, 400, { error: 'invalid_owner', message: '账号标识无效，请重新登录' })
     return
   }
-  const list = Array.isArray(body.providers) ? body.providers : []
+  // 只接受加密上传：请求体中不出现明文 API Key。
+  if (!body.encrypted) {
+    sendJson(res, 400, { error: 'encryption_required', message: 'AI 配置必须加密上传，请刷新页面后重试' })
+    return
+  }
+  let list
+  try {
+    const decrypted = decryptAiUpload(body.encrypted)
+    if (!Array.isArray(decrypted)) throw new Error('payload must be an array')
+    list = decrypted
+  } catch {
+    sendJson(res, 400, { error: 'decrypt_failed', message: '加密配置解密失败，请刷新页面后重试' })
+    return
+  }
   if (list.length > 50) {
     sendJson(res, 400, { error: 'too_many_providers', message: '供应商数量超出限制' })
     return
@@ -637,8 +710,22 @@ async function handleAiModels(req, res) {
     sendJson(res, 400, { error: 'invalid_body', message: '请求体必须是 JSON 对象' })
     return
   }
-  let baseUrl = typeof body.baseUrl === 'string' ? body.baseUrl.trim() : ''
-  let apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : ''
+  // 带密钥的请求必须加密上传，解密后再读取 baseUrl / apiKey。
+  let secret = body
+  if (body.encrypted) {
+    try {
+      secret = decryptAiUpload(body.encrypted)
+      if (!secret || typeof secret !== 'object' || Array.isArray(secret)) throw new Error('invalid payload')
+    } catch {
+      sendJson(res, 400, { error: 'decrypt_failed', message: '加密配置解密失败，请刷新页面后重试' })
+      return
+    }
+  } else if (typeof body.apiKey === 'string' && body.apiKey.trim()) {
+    sendJson(res, 400, { error: 'encryption_required', message: 'API Key 必须加密上传' })
+    return
+  }
+  let baseUrl = typeof secret.baseUrl === 'string' ? secret.baseUrl.trim() : ''
+  let apiKey = typeof secret.apiKey === 'string' ? secret.apiKey.trim() : ''
   const providerId = typeof body.providerId === 'string' ? body.providerId.trim().slice(0, 64) : ''
   if (providerId) {
     const owner = aiOwnerFrom(body.owner)
@@ -888,6 +975,12 @@ const server = createServer((req, res) => {
         if (segments.length === 3 && segments[1] === 'ai' && segments[2] === 'chat') {
           if (!rateLimit(req, res, 'ai', 40)) return
           return handleAiChat(req, res)
+        }
+        if (segments.length === 3 && segments[1] === 'ai' && segments[2] === 'public-key') {
+          if (!rateLimit(req, res, 'ai-key', 60)) return
+          // 只暴露公钥，私钥始终留在服务器数据目录。
+          sendJson(res, 200, { publicKey: aiTransportKeys.publicKey })
+          return
         }
         if (segments.length === 3 && segments[1] === 'ai' && segments[2] === 'models') {
           if (!rateLimit(req, res, 'ai-models', 30)) return

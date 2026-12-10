@@ -120,6 +120,8 @@ export interface CommentView {
   time: string
   html: string
   text: string
+  /** 评论内容里的图片地址（用户上传的图片会以 <img> 形式保存）。 */
+  images: string[]
   approved: boolean
   hidden: boolean
   /** 回复引用的上一条回复名称，用于展示「回复 @某人」。 */
@@ -255,14 +257,37 @@ export async function replyComment(
   text: string,
   settings: HaloSettings,
   quoteReply = '',
+  images: string[] = [],
 ): Promise<void> {
-  const html = `<p>${escapeHtml(text).replace(/\n/g, '<br>')}</p>`
+  const paragraphs: string[] = []
+  const content = text.trim()
+  if (content) paragraphs.push(`<p>${escapeHtml(content).replace(/\n/g, '<br>')}</p>`)
+  for (const image of images) {
+    const url = image.trim()
+    if (!url) continue
+    paragraphs.push(`<p><img src="${escapeHtml(url)}" alt="图片" /></p>`)
+  }
+  const html = paragraphs.join('')
+  if (!html) throw new Error('请输入评论内容')
   const body: Record<string, unknown> = { raw: html, content: html, allowNotification: true }
   if (quoteReply) body.quoteReply = quoteReply
   await haloRequest(`${COMMENT_CONSOLE_API}/${encodeURIComponent(name)}/reply`, settings, {
     method: 'POST',
     body,
   })
+}
+
+/** 从评论 HTML 中提取图片地址，用于列表里展示评论图片。 */
+export function extractCommentImages(html: string): string[] {
+  if (!html) return []
+  const images: string[] = []
+  const pattern = /<img\b[^>]*\bsrc\s*=\s*(["'])(.*?)\1/gi
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(html))) {
+    const src = match[2].trim()
+    if (src && !images.includes(src)) images.push(src)
+  }
+  return images.slice(0, 9)
 }
 
 function escapeHtml(value: string): string {
@@ -324,6 +349,7 @@ export function normalizeListed(item: ListedComment, siteUrl: string): CommentVi
     time: spec.creationTime || item.comment.metadata.creationTimestamp || '',
     html: spec.content || spec.raw || '',
     text: stripTags(spec.raw || spec.content || ''),
+    images: extractCommentImages(spec.content || spec.raw || ''),
     approved: Boolean(spec.approved),
     hidden: Boolean(spec.hidden),
     quoteReply: '',
@@ -356,6 +382,7 @@ function normalizeReplySpec(reply: HaloComment, owner: CommentOwner | undefined,
     time: spec.creationTime || reply.metadata.creationTimestamp || '',
     html: spec.content || spec.raw || '',
     text: stripTags(spec.raw || spec.content || ''),
+    images: extractCommentImages(spec.content || spec.raw || ''),
     approved: Boolean(spec.approved),
     hidden: Boolean(spec.hidden),
     quoteReply: spec.quoteReply ?? '',
@@ -380,6 +407,7 @@ export function normalizePublic(comment: PublicComment, kind: 'comment' | 'reply
     time: spec.creationTime || comment.metadata.creationTimestamp || '',
     html: spec.content || spec.raw || '',
     text: stripTags(spec.raw || spec.content || ''),
+    images: extractCommentImages(spec.content || spec.raw || ''),
     approved: Boolean(spec.approved),
     hidden: Boolean(spec.hidden),
     quoteReply: spec.quoteReply ?? '',

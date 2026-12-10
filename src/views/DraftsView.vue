@@ -14,6 +14,9 @@
         <button v-if="tab === 'local'" type="button" class="icon-button" :class="{ '!bg-zinc-900 !text-white' : exportMode }" aria-label="导出 Markdown" title="批量导出为 Markdown（.zip）" :disabled="exporting" @click="toggleExportMode">
           <Package :size="18" />
         </button>
+        <button v-if="tab === 'remote'" type="button" class="icon-button" :class="{ '!bg-zinc-900 !text-white' : remoteExportMode }" aria-label="导出 Halo 文章" title="批量导出 Halo 文章为 Markdown（.zip）" :disabled="exporting || remoteLoading" @click="toggleRemoteExportMode">
+          <Package :size="18" />
+        </button>
         <button v-if="tab === 'local' && settings.isConfigured" type="button" class="icon-button" aria-label="同步草稿" title="推送草稿到 Halo，并拉取其它设备的草稿" :disabled="syncing || !online" @click="syncAll">
           <RefreshCw :size="18" :class="{ 'animate-spin': syncing }" />
         </button>
@@ -127,6 +130,26 @@
         </template>
 
         <template v-else-if="tab === 'remote'">
+          <div v-if="settings.isConfigured && remoteExportMode" class="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-zinc-200 bg-white p-3 shadow-sm">
+            <span class="text-xs font-medium text-zinc-600">已选 {{ remoteSelected.length }} / {{ remotePosts.length }}</span>
+            <button type="button" class="h-8 rounded-lg border border-zinc-200 px-3 text-[11px] text-zinc-600 hover:bg-zinc-50" @click="selectAllRemote">全选</button>
+            <button type="button" class="h-8 rounded-lg border border-zinc-200 px-3 text-[11px] text-zinc-600 hover:bg-zinc-50" @click="remoteSelected = []">清空</button>
+            <button type="button" class="h-8 rounded-lg border border-zinc-200 px-3 text-[11px] text-zinc-600 hover:bg-zinc-50" @click="showNaming = !showNaming">命名规则</button>
+            <div v-if="showNaming" class="flex w-full flex-wrap items-center gap-x-4 gap-y-1 border-t border-zinc-100 pt-2">
+              <label v-for="field in EXPORT_NAME_FIELDS" :key="field.value" class="flex items-center gap-1.5 text-[11px] text-zinc-600">
+                <input type="checkbox" :checked="isNameFieldSelected(field.value)" @change="toggleNameField(field.value)" />
+                {{ field.label }}
+              </label>
+              <span class="text-[11px] text-zinc-400">至少保留一项</span>
+            </div>
+            <div class="ml-auto flex items-center gap-2">
+              <button type="button" class="h-8 rounded-lg px-3 text-[11px] text-zinc-500 hover:bg-zinc-50" @click="toggleRemoteExportMode">取消</button>
+              <button type="button" class="h-8 rounded-lg bg-zinc-900 px-4 text-[11px] font-medium text-white disabled:opacity-40" :disabled="exporting || !remoteSelected.length" @click="exportRemoteSelected">
+                {{ exporting ? '导出中…' : '导出 .zip' }}
+              </button>
+            </div>
+          </div>
+
           <div v-if="!settings.isConfigured" class="rounded-xl border border-dashed border-zinc-300 bg-white px-6 py-16 text-center">
             <CloudOff class="mx-auto text-zinc-300" :size="36" stroke-width="1.5" />
             <h2 class="mt-4 text-sm font-medium">尚未配置 Halo</h2>
@@ -138,21 +161,36 @@
           </div>
           <van-empty v-else-if="remotePosts.length === 0" image-size="88" description="Halo 站点还没有已发布的文章" />
           <div v-else class="grid gap-4 md:grid-cols-2">
-            <article v-for="item in remotePosts" :key="postOf(item).metadata.name" class="min-w-0 overflow-hidden rounded-xl border border-zinc-200/80 bg-white p-5 shadow-sm">
+            <article
+              v-for="item in remotePosts"
+              :key="postOf(item).metadata.name"
+              class="min-w-0 overflow-hidden rounded-xl border border-zinc-200/80 bg-white p-5 shadow-sm transition"
+              :class="{ '!border-zinc-900 ring-1 ring-zinc-900': remoteExportMode && isRemoteSelected(postOf(item).metadata.name) }"
+              @click="remoteExportMode ? toggleRemoteSelect(postOf(item).metadata.name) : undefined"
+            >
               <div class="flex items-center justify-between gap-3">
-                <span class="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset" :class="postOf(item).spec.publish ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-sky-50 text-sky-700 ring-sky-200'">
-                  {{ postOf(item).spec.publish ? '已发布' : 'Halo 草稿' }}
-                </span>
+                <div class="flex min-w-0 items-center gap-2">
+                  <span
+                    v-if="remoteExportMode"
+                    class="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition"
+                    :class="isRemoteSelected(postOf(item).metadata.name) ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-300 bg-white'"
+                  >
+                    <Check v-if="isRemoteSelected(postOf(item).metadata.name)" :size="13" />
+                  </span>
+                  <span class="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset" :class="postOf(item).spec.publish ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-sky-50 text-sky-700 ring-sky-200'">
+                    {{ postOf(item).spec.publish ? '已发布' : 'Halo 草稿' }}
+                  </span>
+                </div>
                 <span class="shrink-0 text-[11px] text-zinc-400">{{ formatDate(postOf(item).metadata.creationTimestamp) }}</span>
               </div>
               <h2 class="mt-4 truncate text-base font-semibold tracking-tight">{{ postOf(item).spec.title || '无标题文章' }}</h2>
               <p class="mt-2 truncate text-xs text-zinc-400">/{{ postOf(item).spec.slug }}</p>
               <div class="mt-5 flex items-center gap-2">
-                <button type="button" class="flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border border-zinc-200 px-2 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50" @click="editRemote(item)">
+                <button type="button" class="flex h-10 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl border border-zinc-200 px-2 text-xs font-medium text-zinc-700 transition hover:bg-zinc-50" @click.stop="editRemote(item)">
                   <SquarePen :size="16" class="shrink-0" /><span class="truncate">在 Lite Writer 中编辑</span>
                 </button>
-                <a v-if="postOf(item).spec.publish && postOf(item).status?.permalink" :href="permaLinkOf(item)" target="_blank" rel="noopener" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200 text-zinc-500 transition hover:bg-zinc-50" title="打开文章"><ExternalLink :size="16" /></a>
-                <button type="button" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200 text-zinc-500 transition hover:bg-zinc-50" aria-label="更多文章操作" @click="remoteMore(item)"><MoreHorizontal :size="18" /></button>
+                <a v-if="postOf(item).spec.publish && postOf(item).status?.permalink" :href="permaLinkOf(item)" target="_blank" rel="noopener" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200 text-zinc-500 transition hover:bg-zinc-50" title="打开文章" @click.stop><ExternalLink :size="16" /></a>
+                <button type="button" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200 text-zinc-500 transition hover:bg-zinc-50" aria-label="更多文章操作" @click.stop="remoteMore(item)"><MoreHorizontal :size="18" /></button>
               </div>
             </article>
           </div>
@@ -199,6 +237,17 @@
       @select="onDraftAction"
     />
     <DraftHistory v-model:show="showHistory" :draft-id="selectedDraft?.id ?? null" @restored="openRestored" />
+    <SyncCompareDialog
+      v-model:show="showCompare"
+      :local-title="compareLocal.title"
+      :local-html="compareLocal.html"
+      :local-updated-at="compareLocal.updatedAt"
+      :remote-title="compareRemote.title"
+      :remote-html="compareRemote.html"
+      :remote-updated-at="compareRemote.updatedAt"
+      @keep-local="keepLocalVersion"
+      @keep-remote="keepRemoteVersion"
+    />
     <CommentListDialog v-model:show="commentTarget.show" kind="Post" :name="commentTarget.name" :title="commentTarget.title" />
     <PostSettingsDialog
       v-model:show="showPostSettings"
@@ -213,17 +262,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { ActionSheetAction } from 'vant'
 import { showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast, showToast } from 'vant'
 import { ArrowRight, Check, CloudOff, CloudUpload, ExternalLink, FileUp, FolderTree, MoreHorizontal, Package, Plus, RefreshCw, RotateCcw, SquarePen, Trash2 } from 'lucide-vue-next'
 
-type DraftAction = ActionSheetAction & { value: 'settings' | 'history' | 'comments' | 'export' | 'delete' }
-type RemoteAction = ActionSheetAction & { value: 'edit' | 'comments' | 'export' | 'publish' | 'unpublish' | 'delete' }
+type DraftAction = ActionSheetAction & { value: 'settings' | 'history' | 'comments' | 'compare' | 'export' | 'delete' }
+type RemoteAction = ActionSheetAction & { value: 'edit' | 'comments' | 'compare' | 'export' | 'publish' | 'unpublish' | 'delete' }
 import DraftHistory from '../components/DraftHistory.vue'
 import PostSettingsDialog from '../components/PostSettingsDialog.vue'
 import SyncStatus from '../components/SyncStatus.vue'
+import SyncCompareDialog from '../components/SyncCompareDialog.vue'
 import CommentListDialog from '../components/CommentListDialog.vue'
 import type { Draft, HaloTaxonomy, ListedPost, PostSettingsValue } from '../types'
 import { excerpt, formatDate, normalizeSiteUrl } from '../lib/utils'
@@ -231,6 +281,7 @@ import { buildExportFileName, downloadBlob, draftToMarkdown, draftsToZip, EXPORT
 import {
   deleteRemotePost,
   fetchPostContent,
+  fetchRemotePost,
   fetchRemotePosts,
   fetchTaxonomies,
   publishRemotePost,
@@ -251,6 +302,8 @@ const tab = ref<'local' | 'remote' | 'trash'>('local')
 const exportMode = ref(false)
 const showNaming = ref(false)
 const selectedIds = ref<string[]>([])
+const remoteExportMode = ref(false)
+const remoteSelected = ref<string[]>([])
 const importing = ref(false)
 const exporting = ref(false)
 const mdInput = ref<HTMLInputElement | null>(null)
@@ -266,18 +319,27 @@ const selectedRemote = ref<ListedPost | null>(null)
 const categories = ref<HaloTaxonomy[]>([])
 const tags = ref<HaloTaxonomy[]>([])
 const taxonomyLoading = ref(false)
+/** 对比同步弹窗状态 */
+const showCompare = ref(false)
+const compareDraftId = ref<string | null>(null)
+const compareLocal = ref({ title: '', html: '', updatedAt: 0 })
+const compareRemote = ref({ title: '', html: '', updatedAt: 0 })
 const draftActions: DraftAction[] = [
   { name: '文章设置', value: 'settings' },
   { name: '查看版本记录', value: 'history' },
   { name: '评论', value: 'comments' },
+  { name: '对比 Halo 版本', value: 'compare' },
   { name: '导出为 Markdown', value: 'export' },
   { name: '删除草稿', value: 'delete', color: '#dc2626' },
 ]
 const remoteActions = computed<RemoteAction[]>(() => {
   if (!selectedRemote.value) return []
-  const published = Boolean(postOf(selectedRemote.value).spec.publish)
+  const post = postOf(selectedRemote.value)
+  const published = Boolean(post.spec.publish)
+  const hasLocalCopy = store.activeDrafts.some((draft) => draft.postName === post.metadata.name)
   return [
     { name: '在 Lite Writer 中编辑', value: 'edit' },
+    ...(hasLocalCopy ? [{ name: '对比本地版本', value: 'compare' } as RemoteAction] : []),
     { name: '评论', value: 'comments' },
     { name: '导出为 Markdown', value: 'export' },
     published
@@ -319,6 +381,31 @@ function selectAll(): void {
 function toggleExportMode(): void {
   exportMode.value = !exportMode.value
   if (exportMode.value) selectedIds.value = []
+}
+
+/** 离开对应标签页时自动退出批量导出，避免回到页面后误触选择。 */
+watch(tab, (value) => {
+  if (value !== 'local') exportMode.value = false
+  if (value !== 'remote') remoteExportMode.value = false
+})
+
+function toggleRemoteExportMode(): void {
+  remoteExportMode.value = !remoteExportMode.value
+  if (remoteExportMode.value) remoteSelected.value = []
+}
+
+function isRemoteSelected(name: string): boolean {
+  return remoteSelected.value.includes(name)
+}
+
+function toggleRemoteSelect(name: string): void {
+  remoteSelected.value = isRemoteSelected(name)
+    ? remoteSelected.value.filter((item) => item !== name)
+    : [...remoteSelected.value, name]
+}
+
+function selectAllRemote(): void {
+  remoteSelected.value = remotePosts.value.map((item) => postOf(item).metadata.name)
 }
 
 function isNameFieldSelected(value: ExportNameField): boolean {
@@ -401,6 +488,46 @@ async function exportSelected(): Promise<void> {
   }
 }
 
+async function exportRemoteSelected(): Promise<void> {
+  const items = remotePosts.value.filter((item) => isRemoteSelected(postOf(item).metadata.name))
+  if (!items.length) {
+    showFailToast('请先选择要导出的文章')
+    return
+  }
+  exporting.value = true
+  const loading = showLoadingToast({ message: '正在读取文章…', forbidClick: true, duration: 0 })
+  try {
+    const files: Array<{ name: string; content: string }> = []
+    for (const item of items) {
+      const post = postOf(item)
+      const html = await fetchPostContent(post.metadata.name, settings.config)
+      const ts = post.metadata.creationTimestamp ? new Date(post.metadata.creationTimestamp).getTime() : Date.now()
+      files.push({
+        name: buildExportFileName({
+          title: post.spec.title,
+          publishTime: post.spec.publishTime,
+          updatedAt: ts,
+          createdAt: ts,
+          id: post.metadata.name,
+        }, settings.exportNameFields),
+        content: draftToMarkdown(post.spec.title || '', html),
+      })
+    }
+    if (files.length === 1) {
+      downloadBlob(new Blob([files[0].content], { type: 'text/markdown;charset=utf-8' }), `${files[0].name}.md`)
+    } else {
+      downloadBlob(await draftsToZip(files), `halo-articles-${new Date().toISOString().slice(0, 10)}.zip`)
+    }
+    showSuccessToast(`已导出 ${files.length} 篇`)
+    remoteExportMode.value = false
+  } catch (error) {
+    showFailToast(error instanceof Error ? error.message : '导出失败')
+  } finally {
+    loading.close()
+    exporting.value = false
+  }
+}
+
 async function openDraft(id: string): Promise<void> {  try {
     await store.openDraft(id)
     await router.push({ name: 'editor', query: { id } })
@@ -433,6 +560,10 @@ async function onDraftAction(action: ActionSheetAction): Promise<void> {
       return
     }
     commentTarget.value = { show: true, name: d.postName, title: d.title || '评论' }
+    return
+  }
+  if (value === 'compare') {
+    await openCompare(selectedDraft.value)
     return
   }
   if (value === 'export') {
@@ -554,6 +685,91 @@ async function syncAll(): Promise<void> {
   }
 }
 
+/** 打开对比同步：读取 Halo 版本与本地草稿并排展示，由用户决定保留哪一版。 */
+async function openCompare(draft: Draft): Promise<void> {
+  if (!settings.isConfigured) {
+    showFailToast('请先配置 Halo 站点')
+    return
+  }
+  if (!draft.postName || !draft.lastSyncedAt) {
+    showFailToast('该草稿还没有同步到 Halo，无法对比')
+    return
+  }
+  const loading = showLoadingToast({ message: '正在读取 Halo 版本…', forbidClick: true, duration: 0 })
+  try {
+    const post = await fetchRemotePost(draft.postName, settings.config)
+    const html = await fetchPostContent(draft.postName, settings.config)
+    compareDraftId.value = draft.id
+    compareLocal.value = { title: draft.title, html: draft.html, updatedAt: draft.updatedAt }
+    compareRemote.value = {
+      title: post.spec.title,
+      html,
+      updatedAt: post.metadata.creationTimestamp ? new Date(post.metadata.creationTimestamp).getTime() : Date.now(),
+    }
+    showCompare.value = true
+  } catch (error) {
+    showFailToast(error instanceof Error ? error.message : '读取 Halo 版本失败')
+  } finally {
+    loading.close()
+  }
+}
+
+/** 保留本地版本：用本地草稿覆盖 Halo 文章。 */
+async function keepLocalVersion(): Promise<void> {
+  const id = compareDraftId.value
+  if (!id) return
+  try {
+    await showConfirmDialog({
+      title: '保留本地版本？',
+      message: '本地内容会覆盖 Halo 上的文章，Halo 版本的改动将丢失。',
+      confirmButtonText: '覆盖 Halo',
+      cancelButtonText: '取消',
+      confirmButtonColor: '#dc2626',
+    })
+    const loading = showLoadingToast({ message: '正在覆盖 Halo 文章…', forbidClick: true, duration: 0 })
+    try {
+      const ok = await store.syncDraft(id)
+      if (!ok) {
+        showFailToast('覆盖失败，请查看草稿上的同步错误')
+        return
+      }
+      showCompare.value = false
+      showSuccessToast('已用本地版本覆盖 Halo 文章')
+      await loadRemotePosts()
+    } finally {
+      loading.close()
+    }
+  } catch (error) {
+    if (error instanceof Error) showFailToast(error.message)
+  }
+}
+
+/** 保留 Halo 版本：用 Halo 文章覆盖本地草稿。 */
+async function keepRemoteVersion(): Promise<void> {
+  const id = compareDraftId.value
+  if (!id) return
+  try {
+    await showConfirmDialog({
+      title: '保留 Halo 版本？',
+      message: 'Halo 内容会覆盖本地草稿，本地未同步的修改将丢失。',
+      confirmButtonText: '覆盖本地',
+      cancelButtonText: '取消',
+      confirmButtonColor: '#dc2626',
+    })
+    const loading = showLoadingToast({ message: '正在覆盖本地草稿…', forbidClick: true, duration: 0 })
+    try {
+      await store.overwriteFromRemote(id)
+      showCompare.value = false
+      showSuccessToast('已用 Halo 版本覆盖本地草稿')
+      await store.refreshList()
+    } finally {
+      loading.close()
+    }
+  } catch (error) {
+    if (error instanceof Error) showFailToast(error.message)
+  }
+}
+
 async function loadRemotePosts(): Promise<void> {
   if (!settings.isConfigured || remoteLoading.value) return
   remoteLoading.value = true
@@ -591,6 +807,15 @@ async function onRemoteAction(action: ActionSheetAction): Promise<void> {
   if (value === 'comments') {
     const post = postOf(item)
     commentTarget.value = { show: true, name: post.metadata.name, title: post.spec.title || '评论' }
+    return
+  }
+  if (value === 'compare') {
+    const local = store.activeDrafts.find((draft) => draft.postName === postOf(item).metadata.name)
+    if (!local) {
+      showFailToast('这篇文章还没有本地副本，请先在 Lite Writer 中编辑后再对比')
+      return
+    }
+    await openCompare(local)
     return
   }
   if (!settings.isConfigured) {

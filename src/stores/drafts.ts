@@ -274,6 +274,51 @@ export const useDraftStore = defineStore('drafts', () => {
     }
   }
 
+  /**
+   * 对比同步时用户选择「保留 Halo 版本」：强制用远端内容覆盖本地草稿，
+   * 即使本地有未同步的改动也以 Halo 为准。
+   */
+  async function overwriteFromRemote(id: string): Promise<Draft> {
+    const settings = useSettingsStore()
+    if (!settings.isConfigured) throw new Error('请先配置 Halo 站点')
+    const source = currentDraft.value?.id === id ? currentDraft.value : await db.drafts.get(id)
+    if (!source || source.deletedAt) throw new Error('草稿不存在或已被删除')
+    if (!source.postName) throw new Error('该草稿还没有对应的 Halo 文章')
+    const post = await fetchRemotePost(source.postName, settings.config)
+    const html = await fetchPostContent(source.postName, settings.config)
+    const merged: Draft = {
+      ...clone(source),
+      postName: post.metadata.name,
+      title: post.spec.title,
+      slug: post.spec.slug,
+      html,
+      categories: [...(post.spec.categories ?? [])],
+      tags: [...(post.spec.tags ?? [])],
+      cover: post.spec.cover ?? '',
+      pinned: post.spec.pinned ?? false,
+      allowComment: post.spec.allowComment ?? true,
+      visible: post.spec.visible ?? 'PUBLIC',
+      priority: post.spec.priority ?? 0,
+      publishTime: post.spec.publishTime ?? '',
+      excerptAutoGenerate: post.spec.excerpt?.autoGenerate ?? true,
+      excerpt: post.spec.excerpt?.raw ?? '',
+      updatedAt: Date.now(),
+      lastSyncedAt: Date.now(),
+      syncStatus: post.spec.publish ? 'published' : 'saved',
+      pendingAction: undefined,
+      remoteVersion: postVersion(post),
+      lastSyncError: undefined,
+    }
+    await saveDraftRecord(merged, false)
+    replaceInList(merged)
+    if (currentDraft.value?.id === id) {
+      currentDraft.value = clone(merged)
+      saveState.value = 'saved'
+    }
+    scheduleAccountPush()
+    return merged
+  }
+
   /** 从 Markdown 导入一篇草稿：直接落库，且不打断当前正在编辑的内容。 */
   async function importDraft(input: { title: string; html: string }): Promise<Draft> {
     const previous = currentDraft.value ? clone(currentDraft.value) : null
@@ -841,6 +886,7 @@ export const useDraftStore = defineStore('drafts', () => {
     importRemotePost,
     importDraft,
     ensureFirstRunDraft,
+    overwriteFromRemote,
     pullRemoteDrafts,
     syncFromRemote,
     syncAll,

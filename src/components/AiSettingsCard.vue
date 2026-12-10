@@ -33,10 +33,21 @@
         <input :value="provider.baseUrl" class="settings-input" placeholder="https://api.example.com/v1" @change="patch('baseUrl', ($event.target as HTMLInputElement).value.trim())" />
       </label>
 
-      <label class="block">
+      <div class="block">
         <span class="settings-label">API Key</span>
-        <input :value="provider.apiKey" type="password" class="settings-input" :placeholder="provider.hasKey ? '已加密保存在本地服务器，留空保持不变' : 'sk-...'" autocomplete="off" @change="patch('apiKey', ($event.target as HTMLInputElement).value.trim())" />
-      </label>
+        <input
+          v-model="keyDraft"
+          type="password"
+          class="settings-input"
+          :placeholder="provider.hasKey ? '已加密保存到服务器，输入新密钥可替换' : '输入 API Key'"
+          autocomplete="new-password"
+          spellcheck="false"
+          @keyup.enter="testAndSave"
+        />
+        <span class="mt-1.5 block text-[11px] leading-5 text-zinc-400">
+          {{ provider.hasKey ? '密钥已加密保存在本地服务器，浏览器不保留明文，也无法再次查看。' : '填写后点击下方「测试连接并保存」，测试通过才会保存到本地服务器。' }}
+        </span>
+      </div>
 
       <label class="block">
         <span class="flex items-center justify-between gap-2">
@@ -62,6 +73,8 @@
           >{{ model }}</button>
         </span>
         <span v-else class="mt-1.5 block text-[11px] text-zinc-400">填好接口地址和密钥后会自动获取可用模型，也可以直接手动输入。</span>
+        <span v-if="limitText" class="mt-1.5 block text-[11px] text-zinc-400">当前模型：{{ limitText }}</span>
+        <span v-else-if="provider.models.length" class="mt-1.5 block text-[11px] text-zinc-400">该模型未提供长度信息，将按供应商实际限制执行。</span>
       </label>
 
       <div class="grid gap-3 sm:grid-cols-2">
@@ -71,15 +84,16 @@
         </label>
         <label class="block">
           <span class="settings-label">最大输出长度</span>
-          <input :value="ai.settings.maxTokens" type="number" min="128" max="8192" step="128" class="settings-input" @change="ai.update({ maxTokens: Number(($event.target as HTMLInputElement).value) })" />
+          <input :value="ai.settings.maxTokens" type="number" min="128" :max="maxOutputLimit" step="128" class="settings-input" @change="ai.update({ maxTokens: Number(($event.target as HTMLInputElement).value) })" />
+          <span v-if="currentLimit?.output" class="mt-1.5 block text-[11px] text-zinc-400">当前模型最大输出 {{ formatTokenCount(currentLimit.output) }} tokens，超出会自动按上限请求。</span>
         </label>
       </div>
 
       <div class="flex flex-wrap gap-2">
-        <button type="button" class="secondary-button" :disabled="testing || !canTest" @click="testProvider">
+        <button type="button" class="secondary-button" :disabled="testing || !canTest" @click="testAndSave">
           <van-loading v-if="testing" size="14" />
           <PlugZap v-else :size="14" />
-          {{ testing ? '测试中…' : '测试连接' }}
+          {{ testing ? '测试并保存中…' : '测试连接并保存' }}
         </button>
         <button v-if="provider.kind === 'custom'" type="button" class="danger-button" @click="removeProvider">
           <Trash2 :size="14" /> 删除此供应商
@@ -100,13 +114,15 @@ import type { AiProvider } from '../types'
 const ai = useAiStore()
 const testing = ref(false)
 const fetchingModels = ref(false)
+/** 新输入的密钥只存在于当前页面内存，测试通过并保存后立即清空，界面不再回显。 */
+const keyDraft = ref('')
 
 const provider = computed<AiProvider | undefined>(() => ai.activeProvider)
 const canTest = computed(() => Boolean(
   provider.value
   && provider.value.baseUrl.trim()
   // 密钥可能已加密保存在服务器（hasKey），此时本地不再持有明文密钥也能测试。
-  && (provider.value.apiKey.trim() || provider.value.hasKey)
+  && (keyDraft.value.trim() || provider.value.apiKey.trim() || provider.value.hasKey)
   && provider.value.model.trim(),
 ))
 const canFetchModels = computed(() => Boolean(
@@ -114,25 +130,83 @@ const canFetchModels = computed(() => Boolean(
   && provider.value.baseUrl.trim()
   && (provider.value.apiKey.trim() || provider.value.hasKey),
 ))
+/** 当前选中模型的长度限制（自动从供应商 /models 获取）。 */
+const currentLimit = computed(() => {
+  if (!provider.value) return undefined
+  return provider.value.modelLimits?.[provider.value.model.trim()]
+})
+const limitText = computed(() => {
+  const limit = currentLimit.value
+  if (!limit) return ''
+  const parts: string[] = []
+  if (limit.input) parts.push(`上下文 ${formatTokenCount(limit.input)} tokens`)
+  if (limit.output) parts.push(`最大输出 ${formatTokenCount(limit.output)} tokens`)
+  return parts.join(' · ')
+})
+const maxOutputLimit = computed(() => Math.max(128, Math.min(8192, currentLimit.value?.output ?? 8192)))
+
+function formatTokenCount(value: number): string {
+  return value >= 1000 ? `${Math.round(value / 1000)}K` : String(value)
+}
 
 onMounted(async () => {
   await ai.loadFromServer()
   void refreshModels(false)
 })
 
-// 切换供应商时自动拉取该供应商的可用模型。
+// 切换供应商时自动拉取该供应商的可用模型，并清空未保存的密钥输入。
 watch(() => ai.settings.activeProviderId, () => {
+  keyDraft.value = ''
   void refreshModels(false)
 })
 
-function patch(field: 'name' | 'baseUrl' | 'apiKey' | 'model', value: string): void {
+function patch(field: 'name' | 'baseUrl' | 'model', value: string): void {
   if (!provider.value || provider.value[field] === value) return
   ai.updateProvider(provider.value.id, { [field]: value })
-  // 首次填入密钥后自动获取模型，省去再点一次按钮。
-  if (field === 'apiKey' && value) void refreshModels(false)
 }
 
-/** 从供应商读取可用模型；feedback 为 true 时（用户手动触发）给出结果提示。 */
+/**
+ * 测试连接并保存：先加密保存密钥与当前配置，再通过本地服务器测试连接，
+ * 避免浏览器直连被跨域拦截；测试失败时配置仍已保存，并给出具体原因。
+ */
+async function testAndSave(): Promise<void> {
+  const current = provider.value
+  if (!current || testing.value) return
+  if (!current.baseUrl.trim() || !current.model.trim()) {
+    showFailToast('请先填写接口地址和模型名称')
+    return
+  }
+  const draftKey = keyDraft.value.trim()
+  if (!draftKey && !current.apiKey.trim() && !current.hasKey) {
+    showFailToast('请先填写 API Key')
+    return
+  }
+  testing.value = true
+  try {
+    if (draftKey) {
+      const ok = await ai.saveProviderKey(current.id, draftKey)
+      if (!ok) {
+        showFailToast('密钥保存失败，请确认本地服务器已更新并可用')
+        return
+      }
+      keyDraft.value = ''
+    } else {
+      // 触发一次加密上传，把接口地址、模型等元信息一并保存。
+      ai.updateProvider(current.id, {})
+    }
+    try {
+      await testAiProvider(ai.activeProvider ?? current)
+      showSuccessToast('连接成功，配置已保存')
+    } catch (error) {
+      showFailToast(`配置已保存，但连接测试失败：${error instanceof Error ? error.message : '未知错误'}`)
+    }
+    void refreshModels(false)
+  } finally {
+    testing.value = false
+  }
+}
+
+/** 从供应商读取可用模型与长度限制；feedback 为 true 时（用户手动触发）给出结果提示。 */
 async function refreshModels(feedback: boolean): Promise<void> {
   const current = provider.value
   if (!current || fetchingModels.value) return
@@ -142,15 +216,15 @@ async function refreshModels(feedback: boolean): Promise<void> {
   }
   fetchingModels.value = true
   try {
-    const models = await fetchProviderModels(current)
-    if (!models.length) {
+    const result = await fetchProviderModels(current)
+    if (!result.models.length) {
       if (feedback) showFailToast('该供应商没有返回可用模型，可手动输入模型名称')
       return
     }
-    ai.updateProvider(current.id, { models })
+    ai.updateProvider(current.id, { models: result.models, modelLimits: result.limits })
     // 当前模型为空时自动选中第一个可用模型；已有选择则保持不动。
-    if (!current.model.trim()) ai.updateProvider(current.id, { model: models[0] })
-    if (feedback) showSuccessToast(`已获取 ${models.length} 个可用模型`)
+    if (!current.model.trim()) ai.updateProvider(current.id, { model: result.models[0] })
+    if (feedback) showSuccessToast(`已获取 ${result.models.length} 个可用模型`)
   } catch (error) {
     if (feedback) showFailToast(error instanceof Error ? error.message : '获取模型列表失败')
   } finally {
@@ -167,19 +241,6 @@ function removeProvider(): void {
   if (!provider.value) return
   ai.removeProvider(provider.value.id)
   showSuccessToast('已删除该供应商')
-}
-
-async function testProvider(): Promise<void> {
-  if (!provider.value || testing.value) return
-  testing.value = true
-  try {
-    await testAiProvider(provider.value)
-    showSuccessToast('连接成功，模型可用')
-  } catch (error) {
-    showFailToast(error instanceof Error ? error.message : '连接测试失败')
-  } finally {
-    testing.value = false
-  }
 }
 </script>
 
