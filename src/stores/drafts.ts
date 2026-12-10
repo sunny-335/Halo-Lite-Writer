@@ -4,7 +4,7 @@ import { showFailToast, showLoadingToast, showSuccessToast } from 'vant'
 import type { Draft, DraftSnapshot, HaloPost, PendingAction, PostSettingsValue } from '../types'
 import { db, deleteDraftRecord, listDeletedDrafts, listDrafts, listSnapshots, saveDraftRecord } from '../db'
 import { createId, currentAccountOwner, hasDraftContent } from '../lib/utils'
-import { deleteRemotePost, saveDraftToHalo, fetchPostContent, fetchRemotePost, fetchRemotePosts, postVersion, unwrapListedPost } from '../lib/halo'
+import { HaloApiError, deleteRemotePost, saveDraftToHalo, fetchPostContent, fetchRemotePost, fetchRemotePosts, postVersion, unwrapListedPost } from '../lib/halo'
 import { scheduleAccountPush, syncAccountFromServer } from '../lib/accountSync'
 import { useSettingsStore } from './settings'
 
@@ -353,18 +353,21 @@ export const useDraftStore = defineStore('drafts', () => {
   }
 
   /**
-   * 如果草稿曾经成功同步到 Halo（lastSyncedAt 存在），则删除 Halo 上的对应文章。
-   * best-effort：远端删除失败（已被删、网络等）不阻塞本地操作，静默忽略。
-   * 只有这样删除才能传播到其它端——否则 Halo 上的文章还在，另一端同步时会被重新导入。
+   * 如果草稿曾经成功同步到 Halo（lastSyncedAt 存在）且远端仍是草稿，则一并删除远端。
+   * 已发布的文章绝不能跟着本地草稿一起删除——本地副本可能只是发布文章的多余拷贝。
+   * 无法确认远端状态时保持保守，不删除。
    */
   async function deleteRemoteIfSynced(draft: Draft): Promise<void> {
     if (!draft.lastSyncedAt || !draft.postName) return
+    if (draft.syncStatus === 'published') return
     const settings = useSettingsStore()
     if (!settings.isConfigured) return
     try {
+      const remote = await fetchRemotePost(draft.postName, settings.config)
+      if (remote.spec.publish) return
       await deleteRemotePost(draft.postName, settings.config)
     } catch {
-      // 忽略：可能文章已在远端被删除，或网络异常，本地删除照常进行。
+      // 无法确认远端状态（已被删、网络异常等）时不删除，避免误删已发布文章。
     }
   }
 
@@ -454,12 +457,17 @@ export const useDraftStore = defineStore('drafts', () => {
     replaceInList(draft)
   }
 
+  /** 正在同步的草稿 id：避免一键同步与编辑器手动保存同时发起，导致重复创建文章。 */
+  const syncingIds = new Set<string>()
+
   async function syncDraft(id: string, publish = false, feedback = true): Promise<boolean> {
     const source = currentDraft.value?.id === id ? currentDraft.value : await db.drafts.get(id)
     if (!source) {
       if (feedback) showFailToast('草稿不存在')
       return false
     }
+    if (syncingIds.has(id)) return false
+    syncingIds.add(id)
     const draft = clone(source)
     // 标题留空也允许同步，统一补《无标题文章》并回写到编辑器。
     if (!draft.title.trim()) draft.title = '无标题文章'
@@ -474,7 +482,18 @@ export const useDraftStore = defineStore('drafts', () => {
 
     try {
       const settings = useSettingsStore()
-      const result = await saveDraftToHalo(draft, settings.config, publish)
+      let result: Awaited<ReturnType<typeof saveDraftToHalo>>
+      try {
+        result = await saveDraftToHalo(draft, settings.config, publish)
+      } catch (error) {
+        // 远端文章已被删除：清掉旧的同步身份和别名，按新文章重新上传，避免草稿永久同步失败。
+        if (!(error instanceof HaloApiError) || error.status !== 404) throw error
+        draft.postName = `writer-${draft.id}`
+        draft.slug = ''
+        draft.lastSyncedAt = undefined
+        draft.remoteVersion = undefined
+        result = await saveDraftToHalo(draft, settings.config, publish)
+      }
       const active = currentDraft.value?.id === id ? currentDraft.value : null
       const changedDuringSync = active !== null && active.updatedAt !== draft.updatedAt
       const resultDraft = active && changedDuringSync ? clone(active) : draft
@@ -508,6 +527,8 @@ export const useDraftStore = defineStore('drafts', () => {
       loading?.close()
       if (feedback) showFailToast(message)
       return false
+    } finally {
+      syncingIds.delete(id)
     }
   }
 
@@ -769,11 +790,13 @@ export const useDraftStore = defineStore('drafts', () => {
     // 拉取失败（断网、接口异常）不能阻塞本地推送，否则用户会以为所有草稿都同步失败了。
     let added = 0
     let updated = 0
+    let pullFailed = false
     try {
       const pulled = await pullRemoteDrafts(true)
       added = pulled.added
       updated = pulled.updated
     } catch (error) {
+      pullFailed = true
       console.error('拉取远端草稿失败，继续推送本地草稿', error)
     }
     let pushed = 0
@@ -787,6 +810,7 @@ export const useDraftStore = defineStore('drafts', () => {
     const parts = [`已推送 ${pushed} 篇`]
     if (failed) parts.push(`失败 ${failed} 篇`)
     parts.push(`新增 ${added} 篇`, `更新 ${updated} 篇`)
+    if (pullFailed) parts.push('拉取远端失败，请检查网络后重试')
     return parts.join(' · ')
   }
 

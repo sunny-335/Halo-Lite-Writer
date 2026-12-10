@@ -193,7 +193,7 @@
             <button type="button" class="primary-action mt-4 w-full" :disabled="!canRun" @click="runCheck"><ScanSearch :size="14" /> 开始检查</button>
           </template>
           <template v-else>
-            <p v-if="!issues.length" class="py-6 text-center text-xs text-zinc-400">没有发现明显的错别字或语法问题。</p>
+            <p v-if="!issues.length" class="py-6 text-center text-xs text-zinc-400">{{ appliedCount ? `已应用 ${appliedCount} 处修改，当前没有待处理的问题。` : '没有发现明显的错别字或语法问题。' }}</p>
             <template v-else>
               <p class="mb-2 text-[11px] text-zinc-400">共 {{ issues.length }} 处，默认全部选中，可逐条取消。</p>
               <div class="grid gap-2">
@@ -378,6 +378,8 @@ const titleStyles = TITLE_STYLES
 const titleStyleLabel = computed(() => TITLE_STYLES.find((item) => item.value === titleStyle.value)?.label ?? '生活类')
 const issues = ref<ParagraphIssue[]>([])
 const checked = ref(false)
+/** 本轮已应用的修改数量，用于应用后清空条目时给出反馈。 */
+const appliedCount = ref(0)
 const selectedIssues = ref(new Set<number>())
 const suggestions = ref<TaxonomySuggestion>({ categories: [], tags: [] })
 const taxonomyGenerated = ref(false)
@@ -597,6 +599,7 @@ async function runCheck(): Promise<void> {
       },
     })
     selectedIssues.value = new Set(issues.value.map((_, index) => index))
+    appliedCount.value = 0
     checked.value = true
   } catch (caught) {
     if (!isAborted(caught)) fail(caught)
@@ -694,6 +697,11 @@ function applyFixes(): void {
   const chosen = issues.value.filter((_, index) => selectedIssues.value.has(index))
   if (!chosen.length) return
   emit('apply-fixes', chosen)
+  // 已应用的条目立即从列表移除，避免重复应用同一处修改。
+  const remaining = issues.value.filter((_, index) => !selectedIssues.value.has(index))
+  issues.value = remaining
+  selectedIssues.value = new Set(remaining.map((_, index) => index))
+  appliedCount.value += chosen.length
   showSuccessToast(`已应用 ${chosen.length} 处修改`)
 }
 

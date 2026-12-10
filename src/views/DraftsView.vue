@@ -445,7 +445,7 @@ async function onDraftAction(action: ActionSheetAction): Promise<void> {
   try {
     await showConfirmDialog({
       title: '移到回收站？',
-      message: '草稿会移入回收站，可随时恢复。不会影响 Halo 上已经保存的文章。',
+      message: '草稿会移入回收站，可随时恢复。已发布到 Halo 的文章不会被删除，只会清理本地副本。',
       confirmButtonText: '移到回收站',
       cancelButtonText: '取消',
       confirmButtonColor: '#dc2626',
@@ -501,7 +501,7 @@ async function purge(draft: Draft): Promise<void> {
   try {
     await showConfirmDialog({
       title: '彻底删除？',
-      message: '草稿内容和历史版本将被永久删除，无法恢复。',
+      message: '本地草稿内容和历史版本将被永久删除，无法恢复。已发布到 Halo 的文章会保留。',
       confirmButtonText: '彻底删除',
       confirmButtonColor: '#dc2626',
     })
