@@ -33,23 +33,6 @@
           {{ item.label }}
         </RouterLink>
       </nav>
-
-      <div class="mt-auto">
-        <div class="rounded-xl border border-zinc-200/80 bg-white p-3 shadow-sm">
-          <div class="flex items-center gap-2 text-xs font-medium text-zinc-600">
-            <span class="h-2 w-2 rounded-full" :class="online ? (settings.isConfigured ? 'bg-emerald-500' : 'bg-amber-500') : 'bg-zinc-400'" />
-            {{ online ? (settings.isConfigured ? 'Halo 已连接' : '待配置令牌') : '离线模式' }}
-          </div>
-          <p class="mt-1.5 truncate text-[11px] text-zinc-400">
-            {{ settings.config.siteUrl || '尚未登录站点' }}
-          </p>
-          <p v-if="auth.maskedToken" class="mt-1 truncate font-mono text-[10px] text-zinc-300">{{ auth.maskedToken }}</p>
-          <div class="mt-3 flex gap-1.5">
-            <button type="button" class="session-button flex-1" @click="patVisible = true">令牌</button>
-            <button type="button" class="session-button flex-1" @click="logout">退出</button>
-          </div>
-        </div>
-      </div>
     </aside>
 
     <main class="h-dvh min-w-0 flex-1 overflow-hidden pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-0">
@@ -88,11 +71,9 @@ import { Files, House, Images, MessageSquare, PenLine, Plus, Settings, Zap } fro
 import PatDialog from './components/PatDialog.vue'
 import { useAuthStore } from './stores/auth'
 import { useDraftStore } from './stores/drafts'
-import { useSettingsStore } from './stores/settings'
 import { useMomentsStore } from './stores/moments'
 import { dialogConfirmColor } from './stores/theme'
 import { hasDraftContent } from './lib/utils'
-import { useOnline } from './lib/online'
 import { isUploading } from './lib/uploadState'
 
 interface NavItem {
@@ -112,7 +93,6 @@ const baseNavigation: NavItem[] = [
 const route = useRoute()
 const router = useRouter()
 const draftsStore = useDraftStore()
-const settings = useSettingsStore()
 const auth = useAuthStore()
 const momentsStore = useMomentsStore()
 // 「瞬间」是可选插件，未安装或未启用时不出现该菜单。
@@ -124,8 +104,6 @@ const navigation = computed<NavItem[]>(() => {
 })
 const patVisible = ref(false)
 const isLoginPage = computed(() => route.name === 'login')
-// 离线时即使已配置令牌也无法访问 Halo，状态需要显示「离线模式」。
-const online = useOnline()
 
 async function newDraft() {
   await draftsStore.persistCurrent()
@@ -150,23 +128,6 @@ function refreshFromRemote(): void {
 
 function onVisibilityChange(): void {
   if (document.visibilityState === 'visible') refreshFromRemote()
-}
-
-async function logout(): Promise<void> {
-  try {
-    await showConfirmDialog({
-      title: '退出登录？',
-      message: '本机会立即清除内存中的令牌，加密令牌仍保留在服务器数据库中，下次登录同一账号可自动获取。',
-      confirmButtonText: '退出登录',
-      cancelButtonText: '取消',
-      confirmButtonColor: dialogConfirmColor(),
-    })
-  } catch {
-    return
-  }
-  auth.logout()
-  momentsStore.reset()
-  await router.replace({ name: 'login' })
 }
 
 watch(
@@ -242,8 +203,5 @@ onBeforeUnmount(() => {
 }
 .nav-link {
   @apply flex h-11 items-center gap-3 rounded-xl px-3 text-sm text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900;
-}
-.session-button {
-  @apply flex h-8 items-center justify-center rounded-lg border border-zinc-200 text-[11px] font-medium text-zinc-500 transition hover:bg-zinc-50 hover:text-zinc-800;
 }
 </style>

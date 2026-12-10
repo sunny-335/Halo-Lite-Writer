@@ -8,7 +8,7 @@
     </div>
 
     <!-- 光标在表格内时，在普通工具栏上方追加一行表格专属操作，正文格式仍可继续使用 -->
-    <div v-if="state.table" class="no-scrollbar mx-auto flex h-11 max-w-4xl items-center gap-1 overflow-x-auto border-b border-zinc-100 px-2 md:h-auto md:flex-wrap md:py-1">
+    <div v-if="state.table" class="no-scrollbar mx-auto flex h-11 max-w-[1080px] items-center gap-1 overflow-x-auto border-b border-zinc-100 px-2 md:h-auto md:flex-wrap md:px-8 md:py-1">
       <span class="mr-1 flex shrink-0 items-center gap-1.5 pl-1 text-[11px] font-medium text-zinc-500"><Table2 :size="15" /> 表格</span>
       <button type="button" class="table-tool" @mousedown.prevent @click="emit('command', 'addRowBefore')"><ArrowUpToLine :size="15" /> 上方行</button>
       <button type="button" class="table-tool" @mousedown.prevent @click="emit('command', 'addRowAfter')"><ArrowDownToLine :size="15" /> 下方行</button>
@@ -24,7 +24,7 @@
       <button type="button" class="table-tool text-red-500" @mousedown.prevent @click="emit('command', 'deleteTable')"><Trash2 :size="15" /> 删除表格</button>
     </div>
 
-    <div class="no-scrollbar mx-auto flex h-[52px] max-w-4xl items-center gap-0 overflow-x-auto px-2 md:h-auto md:flex-wrap md:overflow-visible md:py-1">
+    <div class="no-scrollbar mx-auto flex h-[52px] max-w-[1080px] items-center gap-0 overflow-x-auto px-2 md:h-auto md:flex-wrap md:overflow-visible md:px-8 md:py-1">
       <button type="button" class="toolbar-button" aria-label="撤回" title="撤回" :disabled="!state.canUndo" @mousedown.prevent @click="emit('command', 'undo')"><Undo2 :size="19" /></button>
       <button type="button" class="toolbar-button" aria-label="重做" title="重做" :disabled="!state.canRedo" @mousedown.prevent @click="emit('command', 'redo')"><Redo2 :size="19" /></button>
       <span class="toolbar-divider" />

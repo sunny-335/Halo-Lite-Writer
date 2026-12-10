@@ -17,8 +17,9 @@
     </header>
 
     <div class="flex min-h-0 flex-1">
-      <div ref="scrollContainer" class="min-w-0 flex-1 overflow-y-auto overscroll-contain" @scroll.passive="onScroll">
-        <div class="mx-auto min-h-full w-full max-w-[900px] px-4 pb-8 pt-6 md:px-8 md:pt-10">
+      <div class="flex min-w-0 flex-1 flex-col">
+        <div ref="scrollContainer" class="min-h-0 flex-1 overflow-y-auto overscroll-contain" @scroll.passive="onScroll">
+          <div class="mx-auto min-h-full w-full max-w-[1080px] px-4 pb-8 pt-6 md:px-8 md:pt-10">
           <input v-if="draft" v-model="draft.title" class="mb-7 w-full border-0 bg-transparent text-[32px] font-semibold leading-tight tracking-[-0.035em] text-zinc-900 outline-none placeholder:text-zinc-300 md:text-[40px]" placeholder="无标题文章" aria-label="文章标题" @input="onDirty" />
           <div class="relative writer-editor" :class="{ 'format-painter-active': toolbarState.formatPainter }">
             <span v-if="isEmpty" class="pointer-events-none absolute left-0 top-0 text-[16px] leading-[1.8] text-zinc-300">开始书写，输入 / 可插入组件…</span>
@@ -29,7 +30,21 @@
           <div v-if="toolbarState.formatPainter" class="mt-6 flex items-center justify-end border-t border-zinc-100 pt-3 text-[11px] text-zinc-400">
             <span class="rounded-full bg-zinc-900 px-3 py-1 text-[10px] text-white">格式刷已启用，请选择目标文字</span>
           </div>
+          </div>
         </div>
+        <EditorToolbar
+          :state="toolbarState"
+          :uploading="uploading"
+          :upload-progress="uploadProgress"
+          @heading="setHeading"
+          @command="runCommand"
+          @font-size="setFontSize"
+          @line-height="setLineHeight"
+          @color="setColor"
+          @highlight-color="setHighlightColor"
+          @table-insert="insertTableWithOptions"
+          @code-language="setCodeLanguage"
+        />
       </div>
       <EditorOutline :items="outlineItems" :active-pos="activeHeadingPos" @jump="jumpToHeading" />
     </div>
@@ -60,20 +75,6 @@
         <span v-if="item.hint" class="text-[10px] text-zinc-400">{{ item.hint }}</span>
       </button>
     </div>
-
-    <EditorToolbar
-      :state="toolbarState"
-      :uploading="uploading"
-      :upload-progress="uploadProgress"
-      @heading="setHeading"
-      @command="runCommand"
-      @font-size="setFontSize"
-      @line-height="setLineHeight"
-      @color="setColor"
-      @highlight-color="setHighlightColor"
-      @table-insert="insertTableWithOptions"
-      @code-language="setCodeLanguage"
-    />
 
     <input ref="attachmentInput" type="file" multiple class="hidden" @change="onAttachmentFileChange" />
 

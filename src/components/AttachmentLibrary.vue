@@ -7,6 +7,7 @@
         <button v-if="keyword" type="button" aria-label="清空搜索" @click="keyword = ''; reload()"><X :size="15" class="text-zinc-400" /></button>
       </div>
       <button type="button" class="attachment-button" :disabled="loading" @click="reload"><RefreshCw :size="16" :class="{ 'animate-spin': loading }" /> 刷新</button>
+      <span v-if="selectable && remainingCount !== undefined" class="text-[11px] text-zinc-400">还可选 {{ remainingCount }} 个</span>
       <button v-if="!selectable && settings.isConfigured" type="button" class="attachment-button" :class="batchMode ? '!border-zinc-900 !text-zinc-900' : ''" @click="toggleBatchMode">
         <ListChecks :size="16" /> {{ batchMode ? '退出批量' : '批量' }}
       </button>
@@ -124,7 +125,7 @@
       </div>
     </div>
 
-    <input ref="fileInput" type="file" multiple class="hidden" :accept="accept" @change="uploadFiles" />
+    <input ref="fileInput" type="file" :multiple="multipleSelect" class="hidden" :accept="accept" @change="uploadFiles" />
 
     <van-popup v-model:show="showPreview" position="center" round teleport="body" class="w-[min(94vw,900px)]" destroy-on-close @closed="preview = null">
       <div v-if="preview" class="attachment-preview flex max-h-[88dvh] flex-col">
@@ -321,6 +322,12 @@ const overallProgress = computed(() => {
 /** 当前已加载列表是否全部勾选（批量全选按钮用）。 */
 const allSelected = computed(() => cards.value.length > 0 && cards.value.every((card) => isBatchSelected(card)))
 
+/** 还能再选多少个（仅设置了上限时有效）。 */
+const remainingCount = computed(() => (props.maxCount === undefined ? undefined : Math.max(0, props.maxCount - props.selectedUrls.length)))
+
+/** 只剩 1 个名额时取消多选，系统文件选择器就只能选一张。 */
+const multipleSelect = computed(() => remainingCount.value === undefined || remainingCount.value !== 1)
+
 let queryId = 0
 
 async function fetchPage(pageNumber: number) {
@@ -427,7 +434,7 @@ async function uploadFiles(event: Event): Promise<void> {
     showFailToast('请先配置 Halo 连接')
     return
   }
-  // 有上限时只上传剩余名额内的文件，超出部分截断并提示。
+  // 有上限时只允许上传剩余名额内的文件；超出时先确认，绝不静默多传。
   if (props.maxCount !== undefined) {
     const remaining = Math.max(0, props.maxCount - props.selectedUrls.length)
     if (remaining <= 0) {
@@ -435,8 +442,17 @@ async function uploadFiles(event: Event): Promise<void> {
       return
     }
     if (files.length > remaining) {
+      try {
+        await showConfirmDialog({
+          title: '超出可选数量',
+          message: `最多还能上传 ${remaining} 个，本次选择了 ${files.length} 个。是否只上传前 ${remaining} 个？`,
+          confirmButtonText: `上传前 ${remaining} 个`,
+          cancelButtonText: '重新选择',
+        })
+      } catch {
+        return
+      }
       files = files.slice(0, remaining)
-      showFailToast(`最多还能上传 ${remaining} 个，已自动选取前 ${remaining} 个`)
     }
   }
   uploading.value = true
