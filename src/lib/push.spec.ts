@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   isPushSupported,
+  hasPushPrompted,
+  markPushPrompted,
   notificationPermission,
   readAccountFingerprint,
   readAccountSiteUrl,
   urlBase64ToUint8Array,
 } from './push'
+import { isRunningAsPwa } from './pwaInstall'
 
 // vitest 默认 node 环境没有 localStorage，这里用内存桩模拟，保证读取函数可测。
 const store = new Map<string, string>()
@@ -79,5 +82,30 @@ describe('push 纯函数辅助', () => {
     localStorage.setItem('halo-lite-writer-account', 'not-json{')
     expect(readAccountFingerprint()).toBe('')
     expect(readAccountSiteUrl()).toBe('')
+  })
+
+  it('PWA 首次提醒记录只写入一次并可持久读取', () => {
+    expect(hasPushPrompted()).toBe(false)
+    markPushPrompted()
+    markPushPrompted()
+    expect(hasPushPrompted()).toBe(true)
+  })
+
+  it('普通浏览器标签页不识别为 PWA', () => {
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) })
+    vi.stubGlobal('navigator', {})
+    expect(isRunningAsPwa()).toBe(false)
+  })
+
+  it('standalone 与 iOS 主屏幕模式识别为 PWA', () => {
+    vi.stubGlobal('window', {
+      matchMedia: (query: string) => ({ matches: query.includes('standalone') }),
+    })
+    vi.stubGlobal('navigator', {})
+    expect(isRunningAsPwa()).toBe(true)
+
+    vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) })
+    vi.stubGlobal('navigator', { standalone: true })
+    expect(isRunningAsPwa()).toBe(true)
   })
 })

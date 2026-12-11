@@ -68,7 +68,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { showConfirmDialog, showToast } from 'vant'
+import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from 'vant'
 import { Files, House, Images, MessageSquare, PenLine, Plus, Settings, Zap } from 'lucide-vue-next'
 import PatDialog from './components/PatDialog.vue'
 import UpdatePrompt from './components/UpdatePrompt.vue'
@@ -81,11 +81,20 @@ import { hasDraftContent } from './lib/utils'
 import { isUploading } from './lib/uploadState'
 import {
   armPushIfEnabled,
+  enablePush,
+  hasPushPrompted,
+  isLocallyEnabled,
+  isPushSupported,
+  markPushPrompted,
+  notificationPermission,
   onNavigateRequest,
   onPushMessage,
   readAccountFingerprint,
   readAccountSiteUrl,
+  type PushCredentials,
 } from './lib/push'
+import { isRunningAsPwa } from './lib/pwaInstall'
+import { startForegroundCommentAlerts, type CommentAlert } from './lib/foregroundAlerts'
 
 interface NavItem {
   name: string
@@ -109,6 +118,7 @@ const momentsStore = useMomentsStore()
 const settings = useSettingsStore()
 let offPushMessage: (() => void) | null = null
 let offNavigateRequest: (() => void) | null = null
+let stopForegroundAlerts: (() => void) | null = null
 // 「瞬间」是可选插件，未安装或未启用时不出现该菜单。
 const navigation = computed<NavItem[]>(() => {
   if (!momentsStore.supported) return baseNavigation
@@ -184,6 +194,57 @@ watch(
   { immediate: true },
 )
 
+/** 非 PWA 标签页的前台提醒：可见时用 Toast，后台标签页有权限时同时发系统通知。 */
+function handleForegroundAlert(alert: CommentAlert): void {
+  showToast({
+    message: alert.body ? `${alert.title}：${alert.body}` : alert.title,
+    position: 'top',
+    duration: 4000,
+  })
+  if (document.visibilityState === 'visible' || notificationPermission() !== 'granted') return
+  try {
+    const notification = new Notification(alert.title, {
+      body: alert.body,
+      tag: alert.tag,
+      icon: '/pwa-icon.svg',
+    })
+    notification.onclick = () => {
+      window.focus()
+      notification.close()
+      if (route.path !== '/comments') void router.push('/comments').catch(() => undefined)
+    }
+  } catch {
+    // 系统通知不可用时仍保留应用内提示。
+  }
+}
+
+/** 安装为 PWA 后首次访问只询问一次，暂不开启也不会在今后反复弹窗。 */
+async function offerPushOnce(creds: PushCredentials): Promise<void> {
+  if (!isRunningAsPwa() || !isPushSupported() || isLocallyEnabled() || hasPushPrompted()) return
+  if (notificationPermission() === 'denied') return
+  markPushPrompted()
+  try {
+    await showConfirmDialog({
+      title: '开启离线消息推送？',
+      message: '开启后，即使 HaloQuill 关闭或设备离线，也能收到新评论与回复通知。Halo 令牌会加密上传到服务器，仅用于只读查询评论。本次选择后不再主动提醒。',
+      confirmButtonText: '开启推送',
+      cancelButtonText: '暂不开启',
+      confirmButtonColor: dialogConfirmColor(),
+    })
+  } catch {
+    return
+  }
+  try {
+    await enablePush(creds)
+    showSuccessToast('消息推送已开启')
+  } catch (error) {
+    showFailToast({
+      message: error instanceof Error ? error.message : '消息推送开启失败',
+      duration: 5000,
+    })
+  }
+}
+
 /**
  * 登录且令牌就绪后，若本机曾开启推送则自动续订一次，
  * 保证服务器持有有效端点与最新令牌（端点可能过期、令牌可能已更换）。
@@ -191,12 +252,27 @@ watch(
 watch(
   () => [auth.loggedIn, settings.config.token] as const,
   ([loggedIn, token]) => {
+    stopForegroundAlerts?.()
+    stopForegroundAlerts = null
     if (!loggedIn || !token) return
-    void armPushIfEnabled({
+    const creds = {
       fingerprint: readAccountFingerprint(),
       siteUrl: readAccountSiteUrl(),
       token,
-    })
+    }
+    if (isLocallyEnabled()) {
+      void armPushIfEnabled(creds)
+    } else {
+      void offerPushOnce(creds)
+      // 普通浏览器没有离线推送，页面打开期间由前台轮询补充新评论提醒。
+      // 已有 Web Push 的设备仍由 SW 转发提示，避免同一消息重复提醒。
+      if (!isRunningAsPwa()) {
+        stopForegroundAlerts = startForegroundCommentAlerts(
+          { ...settings.config, siteUrl: creds.siteUrl, token },
+          handleForegroundAlert,
+        )
+      }
+    }
   },
   { immediate: true },
 )
@@ -231,6 +307,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
   offPushMessage?.()
   offNavigateRequest?.()
+  stopForegroundAlerts?.()
 })
 </script>
 

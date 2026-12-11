@@ -118,7 +118,7 @@
 
         <AiSettingsCard />
 
-        <PushSettingsCard />
+        <PushSettingsCard v-if="pwaMode" />
 
         <section class="settings-card">
           <div class="mb-5 flex items-start gap-3">
@@ -167,6 +167,7 @@ import type { HaloStoragePolicy, LoadMode, ShortcutAction } from '../types'
 import { fetchStoragePolicies, testConnection } from '../lib/halo'
 import { DEFAULT_SHORTCUTS, SHORTCUT_DEFINITIONS, shortcutFromEvent } from '../lib/shortcuts'
 import { fetchLatestVersion, isNewerVersion } from '../lib/update'
+import { isRunningAsPwa } from '../lib/pwaInstall'
 import PatDialog from '../components/PatDialog.vue'
 import UpdateGuide from '../components/UpdateGuide.vue'
 import AiSettingsCard from '../components/AiSettingsCard.vue'
@@ -180,6 +181,8 @@ const settings = useSettingsStore()
 const auth = useAuthStore()
 const theme = useThemeStore()
 const appVersion = __APP_VERSION__
+// 推送依赖已安装应用的 Service Worker 与离线能力，普通浏览器标签页不显示该配置。
+const pwaMode = isRunningAsPwa()
 const themeOptions: { value: ThemeMode; label: string; icon: unknown }[] = [
   { value: 'system', label: '跟随系统', icon: Monitor },
   { value: 'light', label: '浅色模式', icon: Sun },

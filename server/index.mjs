@@ -307,6 +307,7 @@ const updatePushAccountState = db.prepare('UPDATE push_account SET comment_water
 const allPushAccounts = db.prepare('SELECT fingerprint, site_url, token, comment_watermark, thread_state FROM push_account')
 const selectPushSubs = db.prepare('SELECT id, fingerprint, endpoint, p256dh, auth, enabled FROM push_subscription WHERE fingerprint = ?')
 const countPushSubs = db.prepare('SELECT COUNT(*) AS n FROM push_subscription WHERE fingerprint = ? AND enabled = 1')
+const selectPushSubState = db.prepare('SELECT enabled FROM push_subscription WHERE fingerprint = ? AND endpoint = ?')
 const upsertPushSub = db.prepare(`
   INSERT INTO push_subscription (fingerprint, endpoint, p256dh, auth, enabled, created_at)
   VALUES (?, ?, ?, ?, 1, ?)
@@ -382,6 +383,7 @@ const PUSH_POLL_INTERVAL_MS = (() => {
 })()
 const PUSH_COMMENT_SIZE = 30
 const PUSH_MAX_NOTIFY_PER_POLL = 4
+const PUSH_MAX_THREAD_STATES = 500
 
 /** 把 RFC3339 时间转成毫秒数用于比较：Halo 可能返回带时区偏移的时间，字符串比较不可靠。 */
 function pushTimeValue(value) {
@@ -478,7 +480,8 @@ function buildPushNotifications(items, state) {
     if (!name) continue
 
     // 1) 新评论：创建时间晚于水位线（含待审核）。
-    if (watermark && createdValue > watermarkValue) {
+    const isNewComment = Boolean(watermark) && createdValue > watermarkValue
+    if (isNewComment) {
       const author = pushCommentAuthor(item)
       const subject = pushCommentSubject(item)
       const text = stripHtmlForPush(pushCommentField(item, ['comment', 'spec', 'raw']))
@@ -494,17 +497,22 @@ function buildPushNotifications(items, state) {
 
     // 2) 新回复：待审核回复数增加，或最后回复时间前进（避免依赖易抖动的 hasNewReply 标志）。
     const status = pushCommentField(item, ['comment', 'status']) || {}
-    const prev = threadState[name] || {}
+    const prev = threadState[name]
+    const hasPreviousThread = Boolean(prev)
     const pendingNow = Number(status.pendingReplyCount ?? 0)
-    const pendingPrev = Number(prev.pendingReplyCount ?? 0)
+    const pendingPrev = Number(prev?.pendingReplyCount ?? 0)
     const lastNow = typeof status.lastReplyTime === 'string' ? status.lastReplyTime : ''
-    const lastPrev = typeof prev.lastReplyTime === 'string' ? prev.lastReplyTime : ''
-    if (watermark && (pendingNow > pendingPrev || pushTimeValue(lastNow) > pushTimeValue(lastPrev))) {
-      const author = pushCommentAuthor(item)
+    const lastPrev = typeof prev?.lastReplyTime === 'string' ? prev.lastReplyTime : ''
+    // 新评论只发一条评论通知，不再重复发回复通知；没有旧线程状态时以水位线为回复基线，
+    // 防止评论重新进入第一页时把历史回复误报成新回复。
+    const lastReplyBaseline = hasPreviousThread ? pushTimeValue(lastPrev) : watermarkValue
+    if (watermark && !isNewComment && (
+      (hasPreviousThread && pendingNow > pendingPrev) || pushTimeValue(lastNow) > lastReplyBaseline
+    )) {
       const subject = pushCommentSubject(item)
       notifications.push({
         title: `《${subject}》有新回复`,
-        body: pendingNow > 0 ? `${pendingNow} 条待审核回复待处理` : `${author} 回复了评论`,
+        body: pendingNow > 0 ? `${pendingNow} 条待审核回复待处理` : '打开评论页查看新回复',
         tag: `reply-${name}`,
         url: '/comments',
       })
@@ -513,6 +521,17 @@ function buildPushNotifications(items, state) {
       replyCount: Number(status.replyCount ?? 0),
       pendingReplyCount: pendingNow,
       lastReplyTime: lastNow,
+    }
+  }
+
+  // 只保留近期线程状态，避免长期运行后状态无限增长；当前页线程始终保留。
+  const currentNames = new Set((items ?? []).map((item) => pushCommentField(item, ['comment', 'metadata', 'name'])))
+  let threadCount = Object.keys(threadState).length
+  for (const name of Object.keys(threadState)) {
+    if (threadCount <= PUSH_MAX_THREAD_STATES) break
+    if (!currentNames.has(name)) {
+      delete threadState[name]
+      threadCount -= 1
     }
   }
 
@@ -598,19 +617,27 @@ async function checkPushAccount(account) {
   }
 }
 
+let pushPollRunning = false
 async function checkAllPushAccounts() {
-  let accounts = []
+  // 多账号串行请求可能超过轮询间隔，跳过重叠轮询以免重复推送。
+  if (pushPollRunning) return
+  pushPollRunning = true
   try {
-    accounts = allPushAccounts.all() || []
-  } catch {
-    return
-  }
-  for (const account of accounts) {
+    let accounts = []
     try {
-      await checkPushAccount(account)
-    } catch (error) {
-      console.warn(`[push] 账号 ${account.fingerprint} 轮询失败：`, error instanceof Error ? error.message : error)
+      accounts = allPushAccounts.all() || []
+    } catch {
+      return
     }
+    for (const account of accounts) {
+      try {
+        await checkPushAccount(account)
+      } catch (error) {
+        console.warn(`[push] 账号 ${account.fingerprint} 轮询失败：`, error instanceof Error ? error.message : error)
+      }
+    }
+  } finally {
+    pushPollRunning = false
   }
 }
 // 启动稍延迟再跑首轮，避免与数据库迁移、静态资源初始化抢资源；之后按间隔轮询。
@@ -1300,7 +1327,17 @@ async function handlePushApi(req, res, segments, searchParams) {
     }
     const row = countPushSubs.get(fingerprint)
     const subscriptionCount = Number(row?.n ?? 0)
-    sendJson(res, 200, { enabled: subscriptionCount > 0, subscriptionCount })
+    // 带端点时返回「本机」状态；总数仍用于展示账号下有多少台设备接收。
+    const endpoint = searchParams.get('endpoint') ?? ''
+    let enabled = subscriptionCount > 0
+    if (endpoint) {
+      if (!/^https:\/\//i.test(endpoint) || endpoint.length > 2048) {
+        sendJson(res, 400, { error: 'endpoint 不合法' })
+        return
+      }
+      enabled = selectPushSubState.get(fingerprint, endpoint)?.enabled === 1
+    }
+    sendJson(res, 200, { enabled, subscriptionCount })
     return
   }
 

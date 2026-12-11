@@ -7,7 +7,7 @@
       <div class="min-w-0 flex-1">
         <h2 class="text-sm font-semibold">消息推送</h2>
         <p class="mt-1 text-xs leading-5 text-zinc-400">
-          安装为 PWA 后，即使 HaloQuill 关闭或设备离线，也能在系统通知栏收到新评论 / 回复提醒。
+          即使 HaloQuill 关闭或设备离线，也能在系统通知栏收到新评论 / 回复提醒。
           开启时 Halo 个人访问令牌会加密存储到服务器，仅用于只读查询评论。
         </p>
       </div>
@@ -46,6 +46,7 @@ import {
   notificationPermission,
   readAccountFingerprint,
   readAccountSiteUrl,
+  readCurrentPushEndpoint,
   type PushStatus,
 } from '../lib/push'
 
@@ -63,12 +64,13 @@ onMounted(async () => {
   if (!supported.value) return
   enabled.value = isLocallyEnabled()
   try {
-    const status = await getPushStatus(readAccountFingerprint())
+    // 状态必须按本机端点判断，否则其他设备有订阅时会误显示为本机已开启。
+    const endpoint = await readCurrentPushEndpoint()
+    const status = await getPushStatus(readAccountFingerprint(), endpoint)
     subscriptionCount.value = status.subscriptionCount
-    // 服务端仍有订阅但本机标记丢失时，同步为开启状态。
-    if (status.enabled && !enabled.value) enabled.value = true
+    if (endpoint) enabled.value = status.enabled
   } catch {
-    // 状态查询失败不阻塞，用户仍可操作开关。
+    // 状态查询失败不阻塞，保留本机标记，用户仍可操作开关。
   }
 })
 
@@ -84,7 +86,8 @@ const statusText = computed(() => {
 
 async function refreshStatus(): Promise<PushStatus | null> {
   try {
-    const status = await getPushStatus(readAccountFingerprint())
+    const endpoint = await readCurrentPushEndpoint()
+    const status = await getPushStatus(readAccountFingerprint(), endpoint)
     subscriptionCount.value = status.subscriptionCount
     return status
   } catch {
@@ -121,9 +124,10 @@ async function onToggle(next: boolean): Promise<void> {
     }
   } catch (err) {
     error.value = err instanceof Error ? err.message : '操作失败'
-    showFailToast(error.value)
-    const status = await refreshStatus()
-    enabled.value = Boolean(status?.enabled)
+    showFailToast({ message: error.value, duration: 5000 })
+    await refreshStatus()
+    // 失败时以本机标记为准，不能用账号下其他设备的订阅状态覆盖本机开关。
+    enabled.value = isLocallyEnabled()
   } finally {
     busy.value = false
   }

@@ -8,6 +8,7 @@ import { ACCOUNT_STORAGE_KEY } from './utils'
 const PUSH_ENABLED_KEY = 'halo-lite-writer-push-enabled'
 // 记录本机订阅端点：Service Worker 未就绪时也能据此精确退订服务端记录，避免残留推送。
 const PUSH_ENDPOINT_KEY = 'halo-lite-writer-push-endpoint'
+const PUSH_PROMPTED_KEY = 'halo-lite-writer-push-prompted'
 const APP_API = '/app-api/push'
 
 interface StoredAccount {
@@ -98,7 +99,14 @@ export function urlBase64ToUint8Array(base64: string): Uint8Array {
 async function appFetch(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(`${APP_API}${path}`, init)
   if (!response.ok) {
-    const message = await response.text().catch(() => '')
+    const text = await response.text().catch(() => '')
+    let message = text
+    try {
+      const body = JSON.parse(text) as { error?: string; message?: string }
+      message = body.message || body.error || text
+    } catch {
+      // 非 JSON 错误响应直接使用原文。
+    }
     throw new Error(message || `推送接口失败（${response.status}）`)
   }
   return response
@@ -116,9 +124,11 @@ export interface PushStatus {
   subscriptionCount: number
 }
 
-export async function getPushStatus(fingerprint: string): Promise<PushStatus> {
+export async function getPushStatus(fingerprint: string, endpoint = ''): Promise<PushStatus> {
   if (!fingerprint) return { enabled: false, subscriptionCount: 0 }
-  const response = await appFetch(`/status?fingerprint=${encodeURIComponent(fingerprint)}`)
+  const query = new URLSearchParams({ fingerprint })
+  if (endpoint) query.set('endpoint', endpoint)
+  const response = await appFetch(`/status?${query.toString()}`)
   const body = await response.json().catch(() => null) as Partial<PushStatus> | null
   return {
     enabled: Boolean(body?.enabled),
@@ -155,6 +165,37 @@ async function currentSubscription(): Promise<PushSubscription | null> {
   return registration.pushManager.getSubscription()
 }
 
+/** 读取本机真实订阅端点；Service Worker 暂不可用时使用上次保存的端点。 */
+export async function readCurrentPushEndpoint(): Promise<string> {
+  try {
+    const subscription = await currentSubscription()
+    if (subscription?.endpoint) {
+      setStoredEndpoint(subscription.endpoint)
+      return subscription.endpoint
+    }
+  } catch {
+    // 状态查询不应被 Service Worker 就绪超时阻塞。
+  }
+  return readStoredEndpoint()
+}
+
+/** 安装为 PWA 后只询问一次；无论开启或暂不开启，之后都不再主动弹窗。 */
+export function hasPushPrompted(): boolean {
+  try {
+    return localStorage.getItem(PUSH_PROMPTED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function markPushPrompted(): void {
+  try {
+    localStorage.setItem(PUSH_PROMPTED_KEY, '1')
+  } catch {
+    // 忽略写入失败
+  }
+}
+
 export interface PushCredentials {
   fingerprint: string
   siteUrl: string
@@ -181,10 +222,18 @@ export async function enablePush(creds: PushCredentials): Promise<PushStatus> {
     setStoredEndpoint('')
   }
   if (!subscription) {
-    subscription = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey,
-    })
+    try {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey,
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (/push service error|Registration failed/i.test(message)) {
+        throw new Error('当前设备的浏览器推送服务不可用，请检查网络或系统推送服务，也可换用支持 Web Push 的浏览器；浏览器打开时仍会提醒新评论')
+      }
+      throw error
+    }
   }
   const subJson = subscription.toJSON()
   await appFetch('/subscribe', {
@@ -205,7 +254,7 @@ export async function enablePush(creds: PushCredentials): Promise<PushStatus> {
   })
   setStoredEndpoint(subscription.endpoint)
   setLocallyEnabled(true)
-  return getPushStatus(creds.fingerprint)
+  return getPushStatus(creds.fingerprint, subscription.endpoint)
 }
 
 /** 取消本机订阅，并通知服务器删除该端点；无活跃订阅时服务器会一并清除令牌。 */

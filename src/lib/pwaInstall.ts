@@ -12,9 +12,11 @@ const DISMISSED_KEY = 'halo-lite-writer-pwa-install-dismissed'
 const INSTALLED_KEY = 'halo-lite-writer-pwa-installed'
 const PROMPT_DELAY_MS = 1500
 
-function isStandalone(): boolean {
-  if (typeof window === 'undefined') return false
-  return window.matchMedia('(display-mode: standalone)').matches
+/** 当前页面是否运行在已安装的 PWA 窗口中，而不是普通浏览器标签页。 */
+export function isRunningAsPwa(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return ['standalone', 'minimal-ui', 'fullscreen', 'window-controls-overlay']
+    .some((mode) => window.matchMedia(`(display-mode: ${mode})`).matches)
     || Boolean((navigator as Navigator & { standalone?: boolean }).standalone)
 }
 
@@ -77,7 +79,7 @@ async function triggerNativePrompt(): Promise<void> {
 
 function schedulePrompt(): void {
   if (scheduled) return
-  if (isStandalone() || wasInstalled() || wasDismissed()) return
+  if (isRunningAsPwa() || wasInstalled() || wasDismissed()) return
   scheduled = true
   window.setTimeout(() => {
     void triggerNativePrompt()
@@ -102,7 +104,7 @@ if (typeof window !== 'undefined') {
   })
 
   // 已安装或以独立模式运行时，清理可能残留的取消标记。
-  if (isStandalone() || wasInstalled()) {
+  if (isRunningAsPwa() || wasInstalled()) {
     markInstalled()
   }
 
