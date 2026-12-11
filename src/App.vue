@@ -220,14 +220,14 @@ watch(
   { immediate: true },
 )
 
-/** 未开启离线推送时的前台提醒：可见时用 Toast，后台标签页有权限时同时发系统通知。 */
+/** 未开启离线推送时的前台提醒：始终发系统通知，同时给应用内 Toast。 */
 function handleForegroundAlert(alert: CommentAlert): void {
   showToast({
     message: alert.body ? `${alert.title}：${alert.body}` : alert.title,
     position: 'top',
     duration: 4000,
   })
-  if (document.visibilityState === 'visible' || notificationPermission() !== 'granted') return
+  if (notificationPermission() !== 'granted') return
   try {
     const notification = new Notification(alert.title, {
       body: alert.body,

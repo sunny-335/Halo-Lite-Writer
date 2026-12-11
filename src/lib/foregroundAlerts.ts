@@ -164,9 +164,12 @@ export function startForegroundCommentAlerts(
   void poll()
   const timer = window.setInterval(() => { void poll() }, intervalMs)
   document.addEventListener('visibilitychange', onVisibilityChange)
+  // 后台标签页的定时器会被浏览器节流，回到窗口时补查一次，避免提醒要等到下次轮询。
+  window.addEventListener('focus', onVisibilityChange)
   return () => {
     stopped = true
     window.clearInterval(timer)
     document.removeEventListener('visibilitychange', onVisibilityChange)
+    window.removeEventListener('focus', onVisibilityChange)
   }
 }

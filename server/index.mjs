@@ -1474,9 +1474,8 @@ async function handlePushApi(req, res, segments, searchParams) {
         JSON.stringify({
           title: 'HaloQuill 测试通知',
           body: '如果你在系统通知栏看到这条消息，说明推送工作正常。',
-          // test: true 让 Service Worker 跳过「页面在前台就用应用内提示」的分支，
-          // 始终弹出系统通知；tag 带时间戳避免多次测试互相替换而看起来「没反应」。
-          data: { url: '/comments', tag: `push-test-${Date.now()}`, test: true },
+          // tag 带时间戳，避免连续测试时后一条替换前一条而看起来「没反应」。
+          data: { url: '/comments', tag: `push-test-${Date.now()}` },
         }),
         { TTL: 600, urgency: 'high' },
       )

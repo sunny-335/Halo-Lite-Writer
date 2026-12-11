@@ -54,7 +54,7 @@ self.addEventListener('message', (event) => {
 interface PushPayload {
   title?: string
   body?: string
-  data?: { url?: string; tag?: string; test?: boolean }
+  data?: { url?: string; tag?: string }
 }
 
 function parsePushPayload(event: PushEvent): PushPayload | null {
@@ -75,19 +75,16 @@ self.addEventListener('push', (event) => {
   const body = data.body || '你有新的评论消息'
   const tag = data.data?.tag || `push-${Date.now()}`
   const url = data.data?.url || '/comments'
-  // 测试通知必须真的出现在系统通知栏，否则用户无法确认推送是否生效。
-  const forceSystem = data.data?.test === true
-  event.waitUntil(handlePush(title, body, tag, url, forceSystem))
+  event.waitUntil(handlePush(title, body, tag, url))
 })
 
-async function handlePush(title: string, body: string, tag: string, url: string, forceSystem = false): Promise<void> {
-  // 只有「正在前台使用」的窗口才转成应用内提示；最小化、被遮挡或切到别的窗口时
-  // 一律走系统通知，否则 Windows / Android 上会出现「推送已开启但通知栏什么都没有」。
+async function handlePush(title: string, body: string, tag: string, url: string): Promise<void> {
+  // 系统通知始终发出：只靠「窗口是否聚焦」来决定弹不弹，会让用户以为推送失效。
+  // 页面在前台时额外给一条应用内提示，便于直接看到内容。
   const clients = (await self.clients.matchAll({ type: 'window', includeUncontrolled: false })) as WindowClient[]
   const focused = clients.find((client) => client.focused && client.visibilityState === 'visible')
-  if (focused && !forceSystem) {
+  if (focused) {
     focused.postMessage({ type: 'haloquill-push', title, body, url, tag })
-    return
   }
   try {
     // renotify / timestamp 在部分 TS lib 里尚未声明，但主流浏览器都支持。
