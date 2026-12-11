@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  getPushStatus,
   isPushSupported,
   hasPushPrompted,
   markPushPrompted,
   notificationPermission,
   readAccountFingerprint,
   readAccountSiteUrl,
+  sendTestPush,
   urlBase64ToUint8Array,
 } from './push'
 import { isRunningAsPwa } from './pwaInstall'
@@ -107,5 +109,50 @@ describe('push 纯函数辅助', () => {
     vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) })
     vi.stubGlobal('navigator', { standalone: true })
     expect(isRunningAsPwa()).toBe(true)
+  })
+})
+
+function stubFetch(body: unknown, status = 200) {
+  const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => ({
+    ok: status < 400,
+    status,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+describe('推送状态按本机端点判定', () => {
+  const fingerprint = 'a'.repeat(64)
+
+  it('账号下已有其它设备开启时，本机仍显示未开启并给出设备总数', async () => {
+    const fetchMock = stubFetch({ deviceEnabled: false, subscriptionCount: 1 })
+    const status = await getPushStatus(fingerprint, 'https://push.example.com/device-b')
+    expect(status).toEqual({ deviceEnabled: false, subscriptionCount: 1 })
+    const url = String(fetchMock.mock.calls[0]?.[0])
+    expect(url).toContain(`fingerprint=${fingerprint}`)
+    expect(url).toContain('endpoint=https%3A%2F%2Fpush.example.com%2Fdevice-b')
+  })
+
+  it('本机端点已在服务器登记时返回已开启', async () => {
+    stubFetch({ deviceEnabled: true, subscriptionCount: 2 })
+    const status = await getPushStatus(fingerprint, 'https://push.example.com/device-a')
+    expect(status).toEqual({ deviceEnabled: true, subscriptionCount: 2 })
+  })
+
+  it('缺少账号指纹时不请求服务器', async () => {
+    const fetchMock = stubFetch({})
+    const status = await getPushStatus('', 'https://push.example.com/device-a')
+    expect(status).toEqual({ deviceEnabled: false, subscriptionCount: 0 })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('测试通知按指纹与端点提交，失败时透出服务器提示', async () => {
+    const fetchMock = stubFetch({ error: 'subscription_not_found', message: '服务器没有本机的推送订阅，请先关闭再重新开启推送' }, 404)
+    await expect(sendTestPush(fingerprint, 'https://push.example.com/device-a')).rejects.toThrow('服务器没有本机的推送订阅')
+    const [url, init] = fetchMock.mock.calls[0] ?? []
+    expect(String(url)).toBe('/app-api/push/test')
+    expect(String((init as RequestInit | undefined)?.body)).toContain('"endpoint":"https://push.example.com/device-a"')
   })
 })

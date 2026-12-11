@@ -120,30 +120,42 @@ export async function getVapidPublicKey(): Promise<string> {
 }
 
 export interface PushStatus {
-  enabled: boolean
+  /** 本机（当前浏览器端点）是否已登记为接收设备，不能代表账号下其它设备。 */
+  deviceEnabled: boolean
+  /** 账号下有接收能力的设备总数（含本机）。 */
   subscriptionCount: number
 }
 
 export async function getPushStatus(fingerprint: string, endpoint = ''): Promise<PushStatus> {
-  if (!fingerprint) return { enabled: false, subscriptionCount: 0 }
+  if (!fingerprint) return { deviceEnabled: false, subscriptionCount: 0 }
   const query = new URLSearchParams({ fingerprint })
   if (endpoint) query.set('endpoint', endpoint)
   const response = await appFetch(`/status?${query.toString()}`)
   const body = await response.json().catch(() => null) as Partial<PushStatus> | null
   return {
-    enabled: Boolean(body?.enabled),
+    deviceEnabled: Boolean(body?.deviceEnabled),
     subscriptionCount: Number(body?.subscriptionCount ?? 0),
   }
 }
 
+/** 让服务器立刻给本机发一条测试通知，用于确认系统通知栏是否真的能显示。 */
+export async function sendTestPush(fingerprint: string, endpoint: string): Promise<void> {
+  if (!fingerprint || !endpoint) throw new Error('本机推送订阅不存在，请关闭后重新开启推送')
+  await appFetch('/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fingerprint, endpoint }),
+  })
+}
+
 async function ensureRegistration(): Promise<ServiceWorkerRegistration> {
   if (!('serviceWorker' in navigator)) throw new Error('当前环境不支持 Service Worker')
-  // 开发环境下 SW 不会注册，.ready 会一直 pending；加超时避免开关卡死。
+  // 开发环境下 SW 不会注册，.ready 会一直 pending；移动端首次安装激活较慢，给足 15 秒再报错。
   return Promise.race([
     navigator.serviceWorker.ready,
     new Promise<never>((_, reject) => setTimeout(
       () => reject(new Error('Service Worker 未就绪，请在已安装的 PWA 或生产环境中开启推送')),
-      5000,
+      15_000,
     )),
   ])
 }
@@ -254,7 +266,9 @@ export async function enablePush(creds: PushCredentials): Promise<PushStatus> {
   })
   setStoredEndpoint(subscription.endpoint)
   setLocallyEnabled(true)
-  return getPushStatus(creds.fingerprint, subscription.endpoint)
+  // 订阅已经成功，状态查询失败不应把这次开启判为失败。
+  return (await getPushStatus(creds.fingerprint, subscription.endpoint).catch(() => null))
+    ?? { deviceEnabled: true, subscriptionCount: 1 }
 }
 
 /** 取消本机订阅，并通知服务器删除该端点；无活跃订阅时服务器会一并清除令牌。 */

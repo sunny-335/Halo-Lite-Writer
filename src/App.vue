@@ -119,6 +119,9 @@ const settings = useSettingsStore()
 let offPushMessage: (() => void) | null = null
 let offNavigateRequest: (() => void) | null = null
 let stopForegroundAlerts: (() => void) | null = null
+// 回到前台时按此间隔重新登记推送订阅，避免服务器数据被清空后推送永久失效。
+const PUSH_REARM_INTERVAL_MS = 30 * 60 * 1000
+let lastArmAt = 0
 // 「瞬间」是可选插件，未安装或未启用时不出现该菜单。
 const navigation = computed<NavItem[]>(() => {
   if (!momentsStore.supported) return baseNavigation
@@ -151,7 +154,28 @@ function refreshFromRemote(): void {
 }
 
 function onVisibilityChange(): void {
-  if (document.visibilityState === 'visible') refreshFromRemote()
+  if (document.visibilityState === 'visible') {
+    refreshFromRemote()
+    rearmPushOnVisible()
+  }
+}
+
+/**
+ * 重新登记本机推送订阅：
+ * 服务器数据被重置、订阅端点被浏览器轮换、令牌更换后都能自动恢复，无需用户重新开关。
+ */
+function rearmPushOnVisible(): void {
+  if (!auth.loggedIn || !isLocallyEnabled() || !isPushSupported()) return
+  if (notificationPermission() !== 'granted') return
+  const token = settings.config.token
+  if (!token) return
+  if (Date.now() - lastArmAt < PUSH_REARM_INTERVAL_MS) return
+  lastArmAt = Date.now()
+  void armPushIfEnabled({
+    fingerprint: readAccountFingerprint(),
+    siteUrl: readAccountSiteUrl(),
+    token,
+  })
 }
 
 watch(
@@ -194,7 +218,7 @@ watch(
   { immediate: true },
 )
 
-/** 非 PWA 标签页的前台提醒：可见时用 Toast，后台标签页有权限时同时发系统通知。 */
+/** 未开启离线推送时的前台提醒：可见时用 Toast，后台标签页有权限时同时发系统通知。 */
 function handleForegroundAlert(alert: CommentAlert): void {
   showToast({
     message: alert.body ? `${alert.title}：${alert.body}` : alert.title,
@@ -262,16 +286,15 @@ watch(
     }
     if (isLocallyEnabled()) {
       void armPushIfEnabled(creds)
+      lastArmAt = Date.now()
     } else {
       void offerPushOnce(creds)
-      // 普通浏览器没有离线推送，页面打开期间由前台轮询补充新评论提醒。
-      // 已有 Web Push 的设备仍由 SW 转发提示，避免同一消息重复提醒。
-      if (!isRunningAsPwa()) {
-        stopForegroundAlerts = startForegroundCommentAlerts(
-          { ...settings.config, siteUrl: creds.siteUrl, token },
-          handleForegroundAlert,
-        )
-      }
+      // 没有离线推送时（普通标签页、或本机推送被系统禁用），页面打开期间由前台轮询补充提醒。
+      // 已成功开启 Web Push 的设备仍由 SW 转发提示，避免同一消息重复提醒。
+      stopForegroundAlerts = startForegroundCommentAlerts(
+        { ...settings.config, siteUrl: creds.siteUrl, token },
+        handleForegroundAlert,
+      )
     }
   },
   { immediate: true },

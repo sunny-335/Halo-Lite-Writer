@@ -79,20 +79,76 @@ self.addEventListener('push', (event) => {
 })
 
 async function handlePush(title: string, body: string, tag: string, url: string): Promise<void> {
-  // 页面可见时转交给应用内提示，避免与系统通知重复打扰。
+  // 只有「正在前台使用」的窗口才转成应用内提示；最小化、被遮挡或切到别的窗口时
+  // 一律走系统通知，否则 Windows / Android 上会出现「推送已开启但通知栏什么都没有」。
   const clients = (await self.clients.matchAll({ type: 'window', includeUncontrolled: false })) as WindowClient[]
-  const visible = clients.find((client) => client.visibilityState === 'visible')
-  if (visible) {
-    visible.postMessage({ type: 'haloquill-push', title, body, url, tag })
+  const focused = clients.find((client) => client.focused && client.visibilityState === 'visible')
+  if (focused) {
+    focused.postMessage({ type: 'haloquill-push', title, body, url, tag })
     return
   }
-  await self.registration.showNotification(title, {
-    body,
-    tag,
-    icon: '/pwa-icon.svg',
-    badge: '/pwa-icon.svg',
-    data: { url },
-  })
+  try {
+    // renotify / timestamp 在部分 TS lib 里尚未声明，但主流浏览器都支持。
+    const options: NotificationOptions & { renotify?: boolean; timestamp?: number } = {
+      body,
+      tag,
+      // 同一 tag 的通知再次到达时重新提醒，避免被系统静默替换成旧通知。
+      renotify: true,
+      icon: '/pwa-icon.svg',
+      badge: '/pwa-icon.svg',
+      lang: 'zh-CN',
+      timestamp: Date.now(),
+      data: { url },
+    }
+    await self.registration.showNotification(title, options)
+  } catch {
+    // 用户撤销通知权限或系统通知服务不可用时不要抛出，避免浏览器判定推送失败并退订。
+  }
+}
+
+/**
+ * 浏览器会悄悄轮换推送端点（移动端尤其常见），旧端点随之失效。
+ * 这里把新旧端点对应关系上报服务器，让订阅原地迁移，避免推送静默中断。
+ */
+interface PushSubscriptionChangeEventLike extends Event {
+  oldSubscription?: PushSubscription | null
+  newSubscription?: PushSubscription | null
+  waitUntil: (promise: Promise<unknown>) => void
+}
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  const change = event as PushSubscriptionChangeEventLike
+  change.waitUntil(renewPushSubscription(change))
+})
+
+async function renewPushSubscription(event: PushSubscriptionChangeEventLike): Promise<void> {
+  const oldEndpoint = event.oldSubscription?.endpoint ?? ''
+  if (!oldEndpoint) return
+  try {
+    let subscription = event.newSubscription ?? null
+    if (!subscription) {
+      const applicationServerKey = event.oldSubscription?.options?.applicationServerKey
+      if (!applicationServerKey) return
+      subscription = await self.registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey,
+      })
+    }
+    const json = subscription.toJSON()
+    await fetch('/app-api/push/resubscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        oldEndpoint,
+        subscription: {
+          endpoint: subscription.endpoint,
+          keys: { p256dh: json.keys?.p256dh ?? '', auth: json.keys?.auth ?? '' },
+        },
+      }),
+    })
+  } catch {
+    // 迁移失败时等用户下次打开应用，由前端按本机标记重新登记订阅。
+  }
 }
 
 self.addEventListener('notificationclick', (event) => {

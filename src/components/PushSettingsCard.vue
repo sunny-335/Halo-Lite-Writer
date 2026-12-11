@@ -26,6 +26,14 @@
     </div>
     <div v-else class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
       <span :class="enabled ? 'text-emerald-600' : 'text-zinc-500'">{{ statusText }}</span>
+      <button
+        v-if="enabled && !busy"
+        type="button"
+        class="text-emerald-600 underline-offset-2 hover:underline"
+        @click="onTest"
+      >
+        发送测试通知
+      </button>
       <span v-if="error" class="text-rose-600">{{ error }}</span>
     </div>
   </section>
@@ -33,11 +41,12 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { showFailToast } from 'vant'
+import { showFailToast, showSuccessToast } from 'vant'
 import { Bell } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useSettingsStore } from '../stores/settings'
 import {
+  armPushIfEnabled,
   disablePush,
   enablePush,
   getPushStatus,
@@ -47,6 +56,8 @@ import {
   readAccountFingerprint,
   readAccountSiteUrl,
   readCurrentPushEndpoint,
+  sendTestPush,
+  type PushCredentials,
   type PushStatus,
 } from '../lib/push'
 
@@ -54,23 +65,41 @@ const auth = useAuthStore()
 const settings = useSettingsStore()
 
 const supported = ref(false)
+// 只表示「本机」是否在接收推送，账号下其它设备的状态不能拿来点亮本机开关。
 const enabled = ref(false)
 const subscriptionCount = ref(0)
 const busy = ref(false)
 const error = ref('')
 
+function currentCredentials(): PushCredentials {
+  return {
+    fingerprint: readAccountFingerprint(),
+    siteUrl: readAccountSiteUrl(),
+    token: settings.config.token,
+  }
+}
+
 onMounted(async () => {
   supported.value = isPushSupported()
   if (!supported.value) return
   enabled.value = isLocallyEnabled()
+  let registered = false
   try {
-    // 状态必须按本机端点判断，否则其他设备有订阅时会误显示为本机已开启。
     const endpoint = await readCurrentPushEndpoint()
     const status = await getPushStatus(readAccountFingerprint(), endpoint)
+    registered = true
     subscriptionCount.value = status.subscriptionCount
-    if (endpoint) enabled.value = status.enabled
+    enabled.value = status.deviceEnabled
   } catch {
     // 状态查询失败不阻塞，保留本机标记，用户仍可操作开关。
+  }
+  // 本机标记为已开启但服务器没有登记（服务端数据被重置、端点被清理）时自动补登记。
+  if (registered && !enabled.value && isLocallyEnabled() && auth.loggedIn && settings.config.token) {
+    const restored = await armPushIfEnabled(currentCredentials())
+    if (restored) {
+      enabled.value = true
+      await refreshStatus()
+    }
   }
 })
 
@@ -78,7 +107,12 @@ const statusText = computed(() => {
   if (!supported.value) return '不支持'
   if (busy.value) return '处理中…'
   if (enabled.value) {
-    return subscriptionCount.value > 0 ? `已开启 · ${subscriptionCount.value} 台设备接收` : '已开启'
+    return subscriptionCount.value > 0
+      ? `本机已开启 · 共 ${subscriptionCount.value} 台设备接收`
+      : '本机已开启'
+  }
+  if (subscriptionCount.value > 0) {
+    return `本机未开启 · 账号下 ${subscriptionCount.value} 台设备正在接收`
   }
   if (notificationPermission() === 'denied') return '通知权限被拒绝'
   return '已关闭'
@@ -100,8 +134,8 @@ async function onToggle(next: boolean): Promise<void> {
     showFailToast('请先登录')
     return
   }
-  const token = settings.config.token
-  if (next && !token) {
+  const creds = currentCredentials()
+  if (next && !creds.token) {
     showFailToast('请先配置 Halo 个人访问令牌')
     return
   }
@@ -109,25 +143,38 @@ async function onToggle(next: boolean): Promise<void> {
   error.value = ''
   try {
     if (next) {
-      const status = await enablePush({
-        fingerprint: readAccountFingerprint(),
-        siteUrl: readAccountSiteUrl(),
-        token,
-      })
+      const status = await enablePush(creds)
       enabled.value = true
       subscriptionCount.value = status.subscriptionCount
     } else {
-      await disablePush(readAccountFingerprint())
+      await disablePush(creds.fingerprint)
       enabled.value = false
-      subscriptionCount.value = 0
-      await refreshStatus()
+      const status = await refreshStatus()
+      subscriptionCount.value = status?.subscriptionCount ?? 0
     }
   } catch (err) {
     error.value = err instanceof Error ? err.message : '操作失败'
     showFailToast({ message: error.value, duration: 5000 })
-    await refreshStatus()
-    // 失败时以本机标记为准，不能用账号下其他设备的订阅状态覆盖本机开关。
-    enabled.value = isLocallyEnabled()
+    const status = await refreshStatus()
+    // 失败时以服务端登记结果为准；查询不到时退回本机标记，绝不用账号总数点亮本机开关。
+    enabled.value = status ? status.deviceEnabled : isLocallyEnabled()
+  } finally {
+    busy.value = false
+  }
+}
+
+async function onTest(): Promise<void> {
+  busy.value = true
+  error.value = ''
+  try {
+    const endpoint = await readCurrentPushEndpoint()
+    await sendTestPush(readAccountFingerprint(), endpoint)
+    showSuccessToast('已发送测试通知，请查看系统通知栏')
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : '发送测试通知失败'
+    showFailToast({ message: error.value, duration: 5000 })
+    const status = await refreshStatus()
+    enabled.value = status ? status.deviceEnabled : isLocallyEnabled()
   } finally {
     busy.value = false
   }

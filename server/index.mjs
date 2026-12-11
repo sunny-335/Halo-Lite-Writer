@@ -319,6 +319,10 @@ const upsertPushSub = db.prepare(`
 `)
 const deletePushSubByEndpoint = db.prepare('DELETE FROM push_subscription WHERE fingerprint = ? AND endpoint = ?')
 const disablePushSub = db.prepare('UPDATE push_subscription SET enabled = 0 WHERE id = ?')
+// 浏览器会悄悄轮换推送端点（尤其移动端），按旧端点找回订阅后原地换新，避免推送静默失效。
+const selectPushSubByEndpoint = db.prepare(
+  'SELECT id, fingerprint, endpoint, p256dh, auth, enabled FROM push_subscription WHERE endpoint = ?',
+)
 
 /** 启动时把历史明文行迁移为落盘加密，并补齐用户名 HMAC 查找键。 */
 function migrateSecretsAtRest() {
@@ -576,6 +580,9 @@ async function sendPushNotifications(subs, notifications) {
         await sendNotification(
           { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
           payload,
+          // 移动端省电模式下普通优先级推送会被延迟，评论提醒用高优先级立即唤醒；
+          // TTL 保证设备离线时推送在消息服务上最多保留一天。
+          { TTL: 24 * 60 * 60, urgency: 'high' },
         )
       } catch (error) {
         const status = error?.statusCode
@@ -1327,17 +1334,17 @@ async function handlePushApi(req, res, segments, searchParams) {
     }
     const row = countPushSubs.get(fingerprint)
     const subscriptionCount = Number(row?.n ?? 0)
-    // 带端点时返回「本机」状态；总数仍用于展示账号下有多少台设备接收。
+    // 状态必须以「本机端点」为准：只看账号总数会让另一台设备误显示为已开启。
     const endpoint = searchParams.get('endpoint') ?? ''
-    let enabled = subscriptionCount > 0
+    let deviceEnabled = false
     if (endpoint) {
       if (!/^https:\/\//i.test(endpoint) || endpoint.length > 2048) {
         sendJson(res, 400, { error: 'endpoint 不合法' })
         return
       }
-      enabled = selectPushSubState.get(fingerprint, endpoint)?.enabled === 1
+      deviceEnabled = selectPushSubState.get(fingerprint, endpoint)?.enabled === 1
     }
-    sendJson(res, 200, { enabled, subscriptionCount })
+    sendJson(res, 200, { enabled: deviceEnabled, deviceEnabled, subscriptionCount })
     return
   }
 
@@ -1388,7 +1395,12 @@ async function handlePushApi(req, res, segments, searchParams) {
       now,
     )
     upsertPushSub.run(fingerprint, endpoint, p256dh, auth, now)
-    sendJson(res, 200, { ok: true })
+    const count = countPushSubs.get(fingerprint)
+    sendJson(res, 200, {
+      ok: true,
+      deviceEnabled: true,
+      subscriptionCount: Number(count?.n ?? 0),
+    })
     return
   }
 
@@ -1410,6 +1422,93 @@ async function handlePushApi(req, res, segments, searchParams) {
     if (Number(remaining?.n ?? 0) === 0) {
       deletePushAccount.run(fingerprint)
     }
+    sendJson(res, 200, { ok: true, deviceEnabled: false, subscriptionCount: Number(remaining?.n ?? 0) })
+    return
+  }
+
+  // 主动发一条测试通知：让用户在系统通知栏确认推送是否真的能显示。
+  if (action === 'test' && req.method === 'POST') {
+    if (!rateLimit(req, res, 'push-test', 10)) return
+    const body = await readJson(req, 8 * 1024)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      sendJson(res, 400, { error: '请求体必须是 JSON 对象' })
+      return
+    }
+    const fingerprint = requireString(body.fingerprint, 64, 'fingerprint')
+    if (!FINGERPRINT_PATTERN.test(fingerprint)) {
+      sendJson(res, 400, { error: 'fingerprint 不合法' })
+      return
+    }
+    const endpoint = requireString(body.endpoint, 2048, 'endpoint')
+    if (!/^https:\/\//i.test(endpoint)) {
+      sendJson(res, 400, { error: 'endpoint 不合法' })
+      return
+    }
+    const sub = selectPushSubByEndpoint.get(endpoint)
+    if (!sub || sub.fingerprint !== fingerprint || sub.enabled !== 1) {
+      sendJson(res, 404, {
+        error: 'subscription_not_found',
+        message: '服务器没有本机的推送订阅，请先关闭再重新开启推送',
+      })
+      return
+    }
+    try {
+      await sendNotification(
+        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+        JSON.stringify({
+          title: 'HaloQuill 测试通知',
+          body: '如果你在系统通知栏看到这条消息，说明推送工作正常。',
+          data: { url: '/comments', tag: 'push-test' },
+        }),
+        { TTL: 600, urgency: 'high' },
+      )
+      sendJson(res, 200, { ok: true })
+    } catch (error) {
+      const status = error?.statusCode
+      if (status === 404 || status === 410) {
+        try { disablePushSub.run(sub.id) } catch { /* ignore */ }
+        sendJson(res, 410, {
+          error: 'subscription_expired',
+          message: '本机推送订阅已失效，请关闭后重新开启推送',
+        })
+        return
+      }
+      sendJson(res, 502, {
+        error: 'push_failed',
+        message: `推送服务返回错误：${error instanceof Error ? error.message : error}`,
+      })
+    }
+    return
+  }
+
+  // 浏览器轮换推送端点后，由 Service Worker 上报新旧端点对应关系，把订阅原地迁移。
+  if (action === 'resubscribe' && req.method === 'POST') {
+    const body = await readJson(req, 16 * 1024)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      sendJson(res, 400, { error: '请求体必须是 JSON 对象' })
+      return
+    }
+    const oldEndpoint = requireString(body.oldEndpoint, 2048, 'oldEndpoint')
+    const subscription = body.subscription
+    const endpoint = subscription?.endpoint
+    const p256dh = subscription?.keys?.p256dh
+    const auth = subscription?.keys?.auth
+    if (typeof endpoint !== 'string' || !/^https:\/\//i.test(endpoint) || endpoint.length > 2048) {
+      sendJson(res, 400, { error: 'subscription.endpoint 不合法' })
+      return
+    }
+    if (typeof p256dh !== 'string' || !p256dh || typeof auth !== 'string' || !auth) {
+      sendJson(res, 400, { error: 'subscription.keys 不合法' })
+      return
+    }
+    const existing = selectPushSubByEndpoint.get(oldEndpoint)
+    if (!existing) {
+      sendJson(res, 404, { error: 'not_found' })
+      return
+    }
+    const now = new Date().toISOString()
+    if (oldEndpoint !== endpoint) deletePushSubByEndpoint.run(existing.fingerprint, oldEndpoint)
+    upsertPushSub.run(existing.fingerprint, endpoint, p256dh, auth, now)
     sendJson(res, 200, { ok: true })
     return
   }
