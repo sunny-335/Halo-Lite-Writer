@@ -68,16 +68,24 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { showConfirmDialog } from 'vant'
+import { showConfirmDialog, showToast } from 'vant'
 import { Files, House, Images, MessageSquare, PenLine, Plus, Settings, Zap } from 'lucide-vue-next'
 import PatDialog from './components/PatDialog.vue'
 import UpdatePrompt from './components/UpdatePrompt.vue'
 import { useAuthStore } from './stores/auth'
 import { useDraftStore } from './stores/drafts'
 import { useMomentsStore } from './stores/moments'
+import { useSettingsStore } from './stores/settings'
 import { dialogConfirmColor } from './stores/theme'
 import { hasDraftContent } from './lib/utils'
 import { isUploading } from './lib/uploadState'
+import {
+  armPushIfEnabled,
+  onNavigateRequest,
+  onPushMessage,
+  readAccountFingerprint,
+  readAccountSiteUrl,
+} from './lib/push'
 
 interface NavItem {
   name: string
@@ -98,6 +106,9 @@ const router = useRouter()
 const draftsStore = useDraftStore()
 const auth = useAuthStore()
 const momentsStore = useMomentsStore()
+const settings = useSettingsStore()
+let offPushMessage: (() => void) | null = null
+let offNavigateRequest: (() => void) | null = null
 // 「瞬间」是可选插件，未安装或未启用时不出现该菜单。
 const navigation = computed<NavItem[]>(() => {
   if (!momentsStore.supported) return baseNavigation
@@ -174,6 +185,23 @@ watch(
 )
 
 /**
+ * 登录且令牌就绪后，若本机曾开启推送则自动续订一次，
+ * 保证服务器持有有效端点与最新令牌（端点可能过期、令牌可能已更换）。
+ */
+watch(
+  () => [auth.loggedIn, settings.config.token] as const,
+  ([loggedIn, token]) => {
+    if (!loggedIn || !token) return
+    void armPushIfEnabled({
+      fingerprint: readAccountFingerprint(),
+      siteUrl: readAccountSiteUrl(),
+      token,
+    })
+  },
+  { immediate: true },
+)
+
+/**
  * 关闭/刷新标签页时若仍有上传，交给浏览器弹出原生确认框，
  * 避免用户误关页面导致上传中断。
  */
@@ -185,6 +213,15 @@ function handleBeforeUnload(event: BeforeUnloadEvent): void {
 
 onMounted(() => {
   window.addEventListener('beforeunload', handleBeforeUnload)
+  // 页面打开时收到推送：用应用内轻提示代替系统通知，避免重复打扰。
+  offPushMessage = onPushMessage((message) => {
+    const text = message.body ? `${message.title}：${message.body}` : message.title
+    showToast({ message: text, position: 'top', duration: 4000 })
+  })
+  // 点击系统通知时，若页面已打开则跳转到对应路由。
+  offNavigateRequest = onNavigateRequest((path) => {
+    if (route.path !== path) void router.push(path).catch(() => undefined)
+  })
 })
 
 onBeforeUnmount(() => {
@@ -192,6 +229,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('online', retryPendingSync)
   window.removeEventListener('focus', refreshFromRemote)
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  offPushMessage?.()
+  offNavigateRequest?.()
 })
 </script>
 

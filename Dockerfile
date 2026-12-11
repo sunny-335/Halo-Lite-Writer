@@ -8,6 +8,12 @@ RUN npm ci
 COPY . .
 RUN npm run test && npm run build
 
+# 服务端运行时的唯一第三方依赖是 Web Push 发送端（其余只用 Node 内置模块），
+# 单独安装一份精简依赖，避免把全部前端依赖打进运行镜像。
+FROM node:24-alpine AS runtime-deps
+WORKDIR /deps
+RUN npm install --omit=dev --no-audit --no-fund --no-package-lock web-push@^4.0.0
+
 FROM node:24-alpine AS runtime
 WORKDIR /app
 
@@ -25,6 +31,7 @@ RUN rm -rf /usr/local/lib/node_modules/npm \
     && mkdir -p /app/data
 
 COPY --from=build /app/dist ./dist
+COPY --from=runtime-deps /deps/node_modules ./node_modules
 COPY server ./server
 
 VOLUME ["/app/data"]

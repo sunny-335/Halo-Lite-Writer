@@ -13,6 +13,7 @@ import {
 import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { generateVAPIDKeys, sendNotification, setVapidDetails } from 'web-push'
 
 let DatabaseSync
 try {
@@ -95,6 +96,34 @@ function loadAiTransportKey() {
 }
 
 const aiTransportKeys = loadAiTransportKey()
+
+/**
+ * Web Push 用的 VAPID 密钥对（P-256）：标识推送发送方身份，浏览器据此校验推送来源。
+ * 私钥落盘到数据目录（0600），公钥通过 /app-api/push/public-key 暴露给前端用于订阅。
+ * 丢失后重新生成会让旧订阅失效，用户需要在应用里重新开启推送。
+ */
+function loadVapidKeys() {
+  const keyPath = join(dataDir, 'vapid.keys')
+  if (existsSync(keyPath)) {
+    try {
+      const raw = JSON.parse(readFileSync(keyPath, 'utf8').trim())
+      if (raw && typeof raw.publicKey === 'string' && typeof raw.privateKey === 'string') {
+        return { publicKey: raw.publicKey, privateKey: raw.privateKey }
+      }
+    } catch (error) {
+      throw new Error(`VAPID 密钥文件 ${keyPath} 已损坏：${error instanceof Error ? error.message : error}`)
+    }
+  }
+  const keys = generateVAPIDKeys()
+  writeFileSync(keyPath, JSON.stringify(keys), { mode: 0o600 })
+  console.log(`[haloquill] 已生成 Web Push VAPID 密钥：${keyPath}（请随数据卷一起备份）`)
+  return keys
+}
+const vapidKeys = loadVapidKeys()
+// subject 必须是 mailto: 或 https: 地址，否则 web-push 会在发送时抛错导致推送静默失败。
+const rawVapidSubject = process.env.PUSH_VAPID_SUBJECT?.trim() || ''
+const vapidSubject = /^(mailto:|https:)/i.test(rawVapidSubject) ? rawVapidSubject : 'mailto:push@haloquill.local'
+setVapidDetails(vapidSubject, vapidKeys.publicKey, vapidKeys.privateKey)
 
 /** 解密浏览器上传的 AI 配置：RSA-OAEP 解出 AES 密钥，再 AES-GCM 解出 JSON。 */
 function decryptAiUpload(envelope) {
@@ -234,6 +263,62 @@ const upsertAiProvider = db.prepare(`
 `)
 const deleteAiProviders = db.prepare('DELETE FROM ai_provider_store WHERE owner = ?')
 
+/**
+ * Web Push 订阅与轮询凭据：
+ * - push_account：每个账号一份，保存加密后的 Halo 站点地址与只读令牌，以及「已推送水位线」，
+ *   服务器用它后台轮询新评论。没有活跃订阅时会删除该行（连令牌一起清掉）。
+ * - push_subscription：一个账号可在多台设备订阅，每条记录一个浏览器推送端点。
+ */
+db.exec(`
+  CREATE TABLE IF NOT EXISTS push_account (
+    fingerprint TEXT PRIMARY KEY,
+    site_url TEXT NOT NULL,
+    token TEXT NOT NULL,
+    comment_watermark TEXT,
+    thread_state TEXT,
+    updated_at TEXT NOT NULL
+  );
+`)
+db.exec(`
+  CREATE TABLE IF NOT EXISTS push_subscription (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    fingerprint TEXT NOT NULL,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_push_sub_fp ON push_subscription(fingerprint);
+`)
+const selectPushAccount = db.prepare(
+  'SELECT fingerprint, site_url, token, comment_watermark, thread_state, updated_at FROM push_account WHERE fingerprint = ?',
+)
+const upsertPushAccount = db.prepare(`
+  INSERT INTO push_account (fingerprint, site_url, token, comment_watermark, thread_state, updated_at)
+  VALUES (?, ?, ?, ?, ?, ?)
+  ON CONFLICT(fingerprint) DO UPDATE SET
+    site_url = excluded.site_url,
+    token = excluded.token,
+    updated_at = excluded.updated_at
+`)
+const deletePushAccount = db.prepare('DELETE FROM push_account WHERE fingerprint = ?')
+const updatePushAccountState = db.prepare('UPDATE push_account SET comment_watermark = ?, thread_state = ? WHERE fingerprint = ?')
+const allPushAccounts = db.prepare('SELECT fingerprint, site_url, token, comment_watermark, thread_state FROM push_account')
+const selectPushSubs = db.prepare('SELECT id, fingerprint, endpoint, p256dh, auth, enabled FROM push_subscription WHERE fingerprint = ?')
+const countPushSubs = db.prepare('SELECT COUNT(*) AS n FROM push_subscription WHERE fingerprint = ? AND enabled = 1')
+const upsertPushSub = db.prepare(`
+  INSERT INTO push_subscription (fingerprint, endpoint, p256dh, auth, enabled, created_at)
+  VALUES (?, ?, ?, ?, 1, ?)
+  ON CONFLICT(endpoint) DO UPDATE SET
+    fingerprint = excluded.fingerprint,
+    p256dh = excluded.p256dh,
+    auth = excluded.auth,
+    enabled = 1
+`)
+const deletePushSubByEndpoint = db.prepare('DELETE FROM push_subscription WHERE fingerprint = ? AND endpoint = ?')
+const disablePushSub = db.prepare('UPDATE push_subscription SET enabled = 0 WHERE id = ?')
+
 /** 启动时把历史明文行迁移为落盘加密，并补齐用户名 HMAC 查找键。 */
 function migrateSecretsAtRest() {
   let migrated = 0
@@ -284,6 +369,253 @@ function pruneStaleAccounts() {
 }
 pruneStaleAccounts()
 setInterval(pruneStaleAccounts, 6 * 60 * 60 * 1000).unref()
+
+/**
+ * 新评论/回复推送：服务器定时用账号令牌（加密落盘）查询 Halo 控制台评论列表，
+ * 发现「创建时间晚于水位线」的新评论，或某条评论的待审核回复数/最后回复时间前进，
+ * 就通过 Web Push 下发到该账号的所有活跃订阅。首次订阅只记录水位线，不推送历史。
+ */
+// 环境变量非法（如填了非数字）时回落到默认 5 分钟，避免 NaN 让 setInterval 退化成死循环。
+const PUSH_POLL_INTERVAL_MS = (() => {
+  const configured = Number(process.env.PUSH_POLL_INTERVAL_MS)
+  return Number.isFinite(configured) && configured > 0 ? Math.max(60_000, configured) : 5 * 60 * 1000
+})()
+const PUSH_COMMENT_SIZE = 30
+const PUSH_MAX_NOTIFY_PER_POLL = 4
+
+/** 把 RFC3339 时间转成毫秒数用于比较：Halo 可能返回带时区偏移的时间，字符串比较不可靠。 */
+function pushTimeValue(value) {
+  const time = Date.parse(String(value ?? ''))
+  return Number.isFinite(time) ? time : 0
+}
+
+function stripHtmlForPush(html) {
+  return String(html ?? '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+function pushCommentField(item, path) {
+  let cur = item
+  for (const key of path) {
+    if (cur == null) return undefined
+    cur = cur[key]
+  }
+  return cur
+}
+
+function pushCommentCreation(item) {
+  return pushCommentField(item, ['comment', 'spec', 'creationTime'])
+    || pushCommentField(item, ['comment', 'metadata', 'creationTimestamp'])
+    || ''
+}
+
+function pushCommentSubject(item) {
+  const subject = pushCommentField(item, ['subject'])
+  if (!subject) return '未知内容'
+  const title = typeof subject?.spec?.title === 'string' ? subject.spec.title.trim() : ''
+  if (title) return title
+  const kind = typeof subject?.kind === 'string' ? subject.kind : ''
+  if (kind === 'SinglePage') return '独立页面'
+  if (kind === 'Moment') return '瞬间'
+  return kind || '未知内容'
+}
+
+function pushCommentAuthor(item) {
+  const owner = pushCommentField(item, ['owner']) || pushCommentField(item, ['comment', 'spec', 'owner'])
+  const name = typeof owner?.displayName === 'string' ? owner.displayName.trim() : ''
+  return name || '匿名'
+}
+
+async function fetchHaloCommentsForPoll(siteUrl, token) {
+  const base = String(siteUrl).replace(/\/+$/, '')
+  const url = `${base}/apis/api.console.halo.run/v1alpha1/comments?page=1&size=${PUSH_COMMENT_SIZE}`
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 15_000)
+  try {
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      console.warn(`[push] Halo 评论拉取失败 ${response.status}（${base}）`)
+      return null
+    }
+    const body = await response.json().catch(() => null)
+    return body && Array.isArray(body.items) ? body.items : []
+  } catch (error) {
+    console.warn(`[push] Halo 评论拉取异常（${base}）：`, error instanceof Error ? error.message : error)
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * 根据拉到的评论列表与上一轮状态，计算本轮要推送的通知与下一轮状态。
+ * watermark 为空表示首次武装：只记录当前最新时间与各评论串状态，不推送。
+ */
+function buildPushNotifications(items, state) {
+  const watermark = typeof state.comment_watermark === 'string' ? state.comment_watermark : ''
+  let threadState = {}
+  try {
+    threadState = state.thread_state ? JSON.parse(state.thread_state) : {}
+    if (!threadState || typeof threadState !== 'object' || Array.isArray(threadState)) threadState = {}
+  } catch {
+    threadState = {}
+  }
+  const notifications = []
+  const watermarkValue = pushTimeValue(watermark)
+  let newest = watermark
+  let newestValue = watermarkValue
+
+  for (const item of items ?? []) {
+    const name = pushCommentField(item, ['comment', 'metadata', 'name'])
+    const created = pushCommentCreation(item)
+    const createdValue = pushTimeValue(created)
+    if (created && createdValue > newestValue) {
+      newest = created
+      newestValue = createdValue
+    }
+    if (!name) continue
+
+    // 1) 新评论：创建时间晚于水位线（含待审核）。
+    if (watermark && createdValue > watermarkValue) {
+      const author = pushCommentAuthor(item)
+      const subject = pushCommentSubject(item)
+      const text = stripHtmlForPush(pushCommentField(item, ['comment', 'spec', 'raw']))
+      const approved = Boolean(pushCommentField(item, ['comment', 'spec', 'approved']))
+      const preview = text.length > 50 ? `${text.slice(0, 50)}…` : text
+      notifications.push({
+        title: approved ? `${author} 评论了《${subject}》` : `待审核评论 · 《${subject}》`,
+        body: preview || author,
+        tag: `comment-${name}`,
+        url: '/comments',
+      })
+    }
+
+    // 2) 新回复：待审核回复数增加，或最后回复时间前进（避免依赖易抖动的 hasNewReply 标志）。
+    const status = pushCommentField(item, ['comment', 'status']) || {}
+    const prev = threadState[name] || {}
+    const pendingNow = Number(status.pendingReplyCount ?? 0)
+    const pendingPrev = Number(prev.pendingReplyCount ?? 0)
+    const lastNow = typeof status.lastReplyTime === 'string' ? status.lastReplyTime : ''
+    const lastPrev = typeof prev.lastReplyTime === 'string' ? prev.lastReplyTime : ''
+    if (watermark && (pendingNow > pendingPrev || pushTimeValue(lastNow) > pushTimeValue(lastPrev))) {
+      const author = pushCommentAuthor(item)
+      const subject = pushCommentSubject(item)
+      notifications.push({
+        title: `《${subject}》有新回复`,
+        body: pendingNow > 0 ? `${pendingNow} 条待审核回复待处理` : `${author} 回复了评论`,
+        tag: `reply-${name}`,
+        url: '/comments',
+      })
+    }
+    threadState[name] = {
+      replyCount: Number(status.replyCount ?? 0),
+      pendingReplyCount: pendingNow,
+      lastReplyTime: lastNow,
+    }
+  }
+
+  // 单轮最多推送 4 条，其余合并成一条摘要，避免突发刷屏。
+  let collapsed = notifications
+  if (collapsed.length > PUSH_MAX_NOTIFY_PER_POLL) {
+    const rest = collapsed.length - (PUSH_MAX_NOTIFY_PER_POLL - 1)
+    collapsed = collapsed.slice(0, PUSH_MAX_NOTIFY_PER_POLL - 1)
+    collapsed.push({
+      title: '还有更多新消息',
+      body: `点击查看其余 ${rest} 条新评论/回复`,
+      tag: 'comments-summary',
+      url: '/comments',
+    })
+  }
+
+  return {
+    notifications: collapsed,
+    nextState: {
+      // 首次武装没有水位线：以「当前时间」与「本轮最新评论」的较大值作为起点。
+      // 既不会补推历史评论，也不会把订阅后、首轮轮询前刚到达的评论静默吞掉。
+      comment_watermark: watermark ? (newest || watermark) : firstArmWatermark(newestValue, newest),
+      thread_state: JSON.stringify(threadState),
+    },
+  }
+}
+
+function firstArmWatermark(newestValue, newest) {
+  const now = Date.now()
+  return now >= newestValue ? new Date(now).toISOString() : newest
+}
+
+async function sendPushNotifications(subs, notifications) {
+  for (const notice of notifications) {
+    const payload = JSON.stringify({
+      title: notice.title,
+      body: notice.body,
+      data: { url: notice.url, tag: notice.tag },
+    })
+    for (const sub of subs) {
+      try {
+        await sendNotification(
+          { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+          payload,
+        )
+      } catch (error) {
+        const status = error?.statusCode
+        if (status === 404 || status === 410) {
+          // 订阅已失效（用户清除站点数据或卸载应用），停用避免继续浪费请求。
+          try { disablePushSub.run(sub.id) } catch { /* ignore */ }
+          console.log(`[push] 已停用失效订阅 #${sub.id}（${status}）`)
+        } else {
+          console.warn(`[push] 推送失败 #${sub.id}：`, error instanceof Error ? error.message : error)
+        }
+      }
+    }
+  }
+}
+
+async function checkPushAccount(account) {
+  const subs = (selectPushSubs.all(account.fingerprint) || []).filter((s) => s.enabled === 1)
+  if (subs.length === 0) {
+    // 没有活跃订阅，清理该账号的轮询凭据（含令牌），避免残留。
+    try { deletePushAccount.run(account.fingerprint) } catch { /* ignore */ }
+    return
+  }
+  const siteUrl = unseal(account.site_url)
+  const token = unseal(account.token)
+  if (!siteUrl || !token) return
+  const items = await fetchHaloCommentsForPoll(siteUrl, token)
+  if (!items) return
+  const { notifications, nextState } = buildPushNotifications(items, {
+    comment_watermark: account.comment_watermark,
+    thread_state: account.thread_state,
+  })
+  if (notifications.length > 0) {
+    await sendPushNotifications(subs, notifications)
+  }
+  try {
+    updatePushAccountState.run(nextState.comment_watermark, nextState.thread_state, account.fingerprint)
+  } catch (error) {
+    console.warn('[push] 推送水位线更新失败：', error instanceof Error ? error.message : error)
+  }
+}
+
+async function checkAllPushAccounts() {
+  let accounts = []
+  try {
+    accounts = allPushAccounts.all() || []
+  } catch {
+    return
+  }
+  for (const account of accounts) {
+    try {
+      await checkPushAccount(account)
+    } catch (error) {
+      console.warn(`[push] 账号 ${account.fingerprint} 轮询失败：`, error instanceof Error ? error.message : error)
+    }
+  }
+}
+// 启动稍延迟再跑首轮，避免与数据库迁移、静态资源初始化抢资源；之后按间隔轮询。
+setTimeout(() => { void checkAllPushAccounts() }, 15_000).unref()
+setInterval(() => { void checkAllPushAccounts() }, PUSH_POLL_INTERVAL_MS).unref()
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -951,6 +1283,103 @@ function serveStatic(req, res, pathname) {
   stream.pipe(res)
 }
 
+/** Web Push 订阅管理：公钥下发、订阅/退订、状态查询。 */
+async function handlePushApi(req, res, segments, searchParams) {
+  const action = segments[2]
+
+  if (action === 'public-key' && req.method === 'GET') {
+    sendJson(res, 200, { publicKey: vapidKeys.publicKey })
+    return
+  }
+
+  if (action === 'status' && req.method === 'GET') {
+    const fingerprint = decodeURIComponent(searchParams.get('fingerprint') ?? '')
+    if (!FINGERPRINT_PATTERN.test(fingerprint)) {
+      sendJson(res, 400, { error: 'fingerprint 不合法' })
+      return
+    }
+    const row = countPushSubs.get(fingerprint)
+    const subscriptionCount = Number(row?.n ?? 0)
+    sendJson(res, 200, { enabled: subscriptionCount > 0, subscriptionCount })
+    return
+  }
+
+  if (action === 'subscribe' && req.method === 'POST') {
+    const body = await readJson(req, 16 * 1024)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      sendJson(res, 400, { error: '请求体必须是 JSON 对象' })
+      return
+    }
+    const fingerprint = requireString(body.fingerprint, 64, 'fingerprint')
+    if (!FINGERPRINT_PATTERN.test(fingerprint)) {
+      sendJson(res, 400, { error: 'fingerprint 不合法' })
+      return
+    }
+    const subscription = body.subscription
+    const endpoint = subscription?.endpoint
+    const p256dh = subscription?.keys?.p256dh
+    const auth = subscription?.keys?.auth
+    if (typeof endpoint !== 'string' || !/^https:\/\//i.test(endpoint) || endpoint.length > 2048) {
+      sendJson(res, 400, { error: 'subscription.endpoint 不合法' })
+      return
+    }
+    if (typeof p256dh !== 'string' || !p256dh || typeof auth !== 'string' || !auth) {
+      sendJson(res, 400, { error: 'subscription.keys 不合法' })
+      return
+    }
+    let siteUrl
+    try {
+      const parsed = new URL(String(body.siteUrl))
+      if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error()
+      siteUrl = parsed.href.replace(/\/+$/, '')
+    } catch {
+      sendJson(res, 400, { error: 'siteUrl 不合法' })
+      return
+    }
+    const token = requireString(body.token, 4096, 'token')
+    const now = new Date().toISOString()
+    // 已有水位线则保留（避免重推历史）；首次订阅留空，由首轮轮询以当前最新评论为基准。
+    // 切换了站点则必须重置：两个站点的评论时间没有可比性，沿用旧水位线会漏推。
+    const existing = selectPushAccount.get(fingerprint)
+    const siteChanged = Boolean(existing) && unseal(existing.site_url) !== siteUrl
+    upsertPushAccount.run(
+      fingerprint,
+      seal(siteUrl),
+      seal(token),
+      siteChanged ? null : existing?.comment_watermark ?? null,
+      siteChanged ? null : existing?.thread_state ?? null,
+      now,
+    )
+    upsertPushSub.run(fingerprint, endpoint, p256dh, auth, now)
+    sendJson(res, 200, { ok: true })
+    return
+  }
+
+  if (action === 'unsubscribe' && req.method === 'POST') {
+    const body = await readJson(req, 16 * 1024)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      sendJson(res, 400, { error: '请求体必须是 JSON 对象' })
+      return
+    }
+    const fingerprint = requireString(body.fingerprint, 64, 'fingerprint')
+    if (!FINGERPRINT_PATTERN.test(fingerprint)) {
+      sendJson(res, 400, { error: 'fingerprint 不合法' })
+      return
+    }
+    const endpoint = typeof body.endpoint === 'string' ? body.endpoint : ''
+    if (endpoint) deletePushSubByEndpoint.run(fingerprint, endpoint)
+    // 没有活跃订阅时清理账号轮询凭据（含令牌），降低泄露面。
+    const remaining = countPushSubs.get(fingerprint)
+    if (Number(remaining?.n ?? 0) === 0) {
+      deletePushAccount.run(fingerprint)
+    }
+    sendJson(res, 200, { ok: true })
+    return
+  }
+
+  sendJson(res, 404, { error: 'not_found' })
+}
+
 const server = createServer((req, res) => {
   Promise.resolve()
     .then(() => {
@@ -990,12 +1419,19 @@ const server = createServer((req, res) => {
           if (!rateLimit(req, res, 'ai-providers', 60)) return
           return handleAiProviders(req, res, url)
         }
+        if (segments.length === 3 && segments[1] === 'push' && segments[2] === 'public-key') {
+          if (!rateLimit(req, res, 'push-key', 60)) return
+          return handlePushApi(req, res, segments, url.searchParams)
+        }
         if (!rateLimit(req, res, 'app-api', 120)) return
         if (segments.length === 3 && segments[1] === 'pat') {
           return handlePatApi(req, res, segments)
         }
         if (segments.length === 3 && segments[1] === 'account') {
           return handleAccountApi(req, res, segments)
+        }
+        if (segments.length >= 2 && segments[1] === 'push') {
+          return handlePushApi(req, res, segments, url.searchParams)
         }
         sendJson(res, 404, { error: 'not_found' })
         return

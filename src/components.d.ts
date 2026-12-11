@@ -18,6 +18,7 @@ declare module 'vue' {
     EditorToolbar: typeof import('./components/EditorToolbar.vue')['default']
     PatDialog: typeof import('./components/PatDialog.vue')['default']
     PostSettingsDialog: typeof import('./components/PostSettingsDialog.vue')['default']
+    PushSettingsCard: typeof import('./components/PushSettingsCard.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SearchReplacePanel: typeof import('./components/SearchReplacePanel.vue')['default']
