@@ -114,15 +114,6 @@ async function handlePush(title: string, body: string, tag: string, url: string,
       client.postMessage({ type: 'haloquill-push-error', message })
     }
   }
-  // 回执：让页面知道「推送确实到达了本机」，用于区分「没送达」和「送达但被系统静音」。
-  await notifyReceipt(tag)
-}
-
-async function notifyReceipt(tag: string): Promise<void> {
-  const clients = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) as WindowClient[]
-  for (const client of clients) {
-    client.postMessage({ type: 'haloquill-push-received', tag })
-  }
 }
 
 /**
@@ -146,7 +137,9 @@ async function renewPushSubscription(event: PushSubscriptionChangeEventLike): Pr
   try {
     let subscription = event.newSubscription ?? null
     if (!subscription) {
+      // Chrome 的 oldSubscription.options.applicationServerKey 可能为空，此时回退到服务器公钥。
       const applicationServerKey = event.oldSubscription?.options?.applicationServerKey
+        ?? await fetchApplicationServerKey()
       if (!applicationServerKey) return
       subscription = await self.registration.pushManager.subscribe({
         userVisibleOnly: true,
@@ -167,6 +160,24 @@ async function renewPushSubscription(event: PushSubscriptionChangeEventLike): Pr
     })
   } catch {
     // 迁移失败时等用户下次打开应用，由前端按本机标记重新登记订阅。
+  }
+}
+
+/** 从服务器获取 VAPID 公钥（base64url）并转成订阅所需的字节数组。 */
+async function fetchApplicationServerKey(): Promise<Uint8Array | null> {
+  try {
+    const response = await fetch('/app-api/push/public-key')
+    if (!response.ok) return null
+    const body = await response.json() as { publicKey?: string }
+    if (!body?.publicKey) return null
+    const padding = '='.repeat((4 - (body.publicKey.length % 4)) % 4)
+    const base64 = (body.publicKey + padding).replace(/-/g, '+').replace(/_/g, '/')
+    const raw = atob(base64)
+    const bytes = new Uint8Array(raw.length)
+    for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i)
+    return bytes
+  } catch {
+    return null
   }
 }
 

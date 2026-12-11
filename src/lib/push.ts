@@ -177,6 +177,36 @@ async function currentSubscription(): Promise<PushSubscription | null> {
   return registration.pushManager.getSubscription()
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * 订阅浏览器推送，失败时清理旧通道并重试。
+ * Chrome / Android 上经常因上一次的推送注册损坏而报「Registration failed - push service error」，
+ * 退订后重新订阅通常即可恢复，不必让用户手动清除站点数据。
+ */
+async function subscribeWithRetry(
+  registration: ServiceWorkerRegistration,
+  applicationServerKey: Uint8Array,
+): Promise<PushSubscription> {
+  let lastError: unknown = null
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })
+    } catch (error) {
+      lastError = error
+      const message = error instanceof Error ? error.message : String(error)
+      // 只有推送服务 / 网络 / 旧订阅冲突类错误值得重试；权限与参数错误直接抛出。
+      if (!/push service error|Registration failed|AbortError|Timeout|NetworkError|InvalidStateError/i.test(message)) break
+      const stale = await registration.pushManager.getSubscription().catch(() => null)
+      if (stale) await stale.unsubscribe().catch(() => undefined)
+      if (attempt < 2) await sleep(attempt === 0 ? 800 : 2500)
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('推送订阅失败')
+}
+
 /** 读取本机真实订阅端点；Service Worker 暂不可用时使用上次保存的端点。 */
 export async function readCurrentPushEndpoint(): Promise<string> {
   try {
@@ -225,7 +255,7 @@ export async function enablePush(creds: PushCredentials): Promise<PushStatus> {
 
   const registration = await ensureRegistration()
   const applicationServerKey = urlBase64ToUint8Array(await getVapidPublicKey())
-  let subscription = await registration.pushManager.getSubscription()
+  let subscription = await registration.pushManager.getSubscription().catch(() => null)
   // 服务器数据目录被重置后 VAPID 公钥会变化，旧订阅绑定的是旧公钥，
   // 此时直接复用会导致 InvalidStateError，必须先退订再重新订阅。
   if (subscription && !subscriptionUsesKey(subscription, applicationServerKey)) {
@@ -235,14 +265,15 @@ export async function enablePush(creds: PushCredentials): Promise<PushStatus> {
   }
   if (!subscription) {
     try {
-      subscription = await registration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey,
-      })
+      subscription = await subscribeWithRetry(registration, applicationServerKey)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       if (/push service error|Registration failed/i.test(message)) {
-        throw new Error('当前设备的浏览器推送服务不可用，请检查网络或系统推送服务，也可换用支持 Web Push 的浏览器；浏览器打开时仍会提醒新评论')
+        throw new Error(
+          typeof navigator !== 'undefined' && navigator.onLine === false
+            ? '当前设备处于离线状态，联网后重新开启推送即可'
+            : '浏览器推送服务注册失败：通常是网络暂时无法访问 Chrome 的推送服务，或系统限制了 Chrome 的后台数据。请稍后重试；应用打开期间仍会正常提醒新评论',
+        )
       }
       throw error
     }
@@ -346,21 +377,13 @@ export interface PushErrorMessage {
   message: string
 }
 
-/** Service Worker 收到推送后的回执，用于区分「没送达」与「送达但被系统静音」。 */
-export interface PushReceivedMessage {
-  type: 'haloquill-push-received'
-  tag: string
-}
-
 type PushListener = (message: PushInAppMessage) => void
 type PushErrorListener = (message: PushErrorMessage) => void
-type PushReceivedListener = (message: PushReceivedMessage) => void
 type NavigateListener = (path: string) => void
 
 let bridgeInstalled = false
 const pushListeners = new Set<PushListener>()
 const pushErrorListeners = new Set<PushErrorListener>()
-const pushReceivedListeners = new Set<PushReceivedListener>()
 const navigateListeners = new Set<NavigateListener>()
 
 /** 页面可见时，SW 会把推送转成应用内消息（避免重复弹系统通知）。 */
@@ -375,13 +398,6 @@ export function onPushError(listener: PushErrorListener): () => void {
   installBridge()
   pushErrorListeners.add(listener)
   return () => pushErrorListeners.delete(listener)
-}
-
-/** 推送到达设备时的回执（页面需要据此判断测试通知是否真的送达）。 */
-export function onPushReceived(listener: PushReceivedListener): () => void {
-  installBridge()
-  pushReceivedListeners.add(listener)
-  return () => pushReceivedListeners.delete(listener)
 }
 
 /** 点击系统通知时，SW 请求页面跳转到指定路径。 */
@@ -401,8 +417,6 @@ function installBridge(): void {
       for (const listener of pushListeners) listener(data as PushInAppMessage)
     } else if (data.type === 'haloquill-push-error') {
       for (const listener of pushErrorListeners) listener(data as PushErrorMessage)
-    } else if (data.type === 'haloquill-push-received') {
-      for (const listener of pushReceivedListeners) listener(data as PushReceivedMessage)
     } else if (data.type === 'haloquill-navigate') {
       const path = String((data as NavigateMessage).path || '/comments')
       for (const listener of navigateListeners) listener(path)
