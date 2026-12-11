@@ -88,6 +88,7 @@ import {
   markPushPrompted,
   notificationPermission,
   onNavigateRequest,
+  onPushError,
   onPushMessage,
   readAccountFingerprint,
   readAccountSiteUrl,
@@ -117,6 +118,7 @@ const auth = useAuthStore()
 const momentsStore = useMomentsStore()
 const settings = useSettingsStore()
 let offPushMessage: (() => void) | null = null
+let offPushError: (() => void) | null = null
 let offNavigateRequest: (() => void) | null = null
 let stopForegroundAlerts: (() => void) | null = null
 // 回到前台时按此间隔重新登记推送订阅，避免服务器数据被清空后推送永久失效。
@@ -321,6 +323,13 @@ onMounted(() => {
   offNavigateRequest = onNavigateRequest((path) => {
     if (route.path !== path) void router.push(path).catch(() => undefined)
   })
+  // 系统通知被拦截（Android 单独关闭了应用通知权限）时明确告知用户。
+  offPushError = onPushError((message) => {
+    showFailToast({
+      message: `系统通知未能显示：${message.message || '未知原因'}。请在系统设置中允许 Chrome / HaloQuill 发送通知。`,
+      duration: 6000,
+    })
+  })
 })
 
 onBeforeUnmount(() => {
@@ -329,6 +338,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('focus', refreshFromRemote)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   offPushMessage?.()
+  offPushError?.()
   offNavigateRequest?.()
   stopForegroundAlerts?.()
 })

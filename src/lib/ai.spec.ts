@@ -66,7 +66,6 @@ describe('defaultAiSettings', () => {
   it('默认要求填写 API Key 后才算就绪', () => {
     const settings = defaultAiSettings()
     expect(settings.providers.every((provider) => provider.apiKey === '')).toBe(true)
-    expect(settings.maxTokens).toBeGreaterThanOrEqual(128)
     expect(settings.temperature).toBeGreaterThanOrEqual(0)
     // 润色默认保留原味，并默认开启去 AI 味
     expect(settings.keepVoice).toBe(true)

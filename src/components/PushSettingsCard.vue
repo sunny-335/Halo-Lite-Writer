@@ -53,6 +53,8 @@ import {
   isLocallyEnabled,
   isPushSupported,
   notificationPermission,
+  onPushError,
+  onPushReceived,
   readAccountFingerprint,
   readAccountSiteUrl,
   readCurrentPushEndpoint,
@@ -166,16 +168,37 @@ async function onToggle(next: boolean): Promise<void> {
 async function onTest(): Promise<void> {
   busy.value = true
   error.value = ''
+  let received = false
+  let blocked = ''
+  const offReceived = onPushReceived(() => { received = true })
+  const offError = onPushError((message) => { blocked = message.message })
   try {
     const endpoint = await readCurrentPushEndpoint()
     await sendTestPush(readAccountFingerprint(), endpoint)
-    showSuccessToast('已发送测试通知，请查看系统通知栏')
+    // 等待 Service Worker 的回执：能区分「推送没送达」和「送达但系统通知被静音」。
+    const deadline = Date.now() + 12_000
+    while (!received && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 250))
+    }
+    if (received) {
+      if (blocked) {
+        // 送达但被系统拦截：具体原因由全局提示展示，这里保留一行常驻说明。
+        error.value = `推送已到达本机，但系统通知被拦截：${blocked}`
+      } else {
+        showSuccessToast({ message: '推送已到达本机，请查看系统通知栏', duration: 4000 })
+      }
+    } else {
+      error.value = '已提交到推送服务，但 12 秒内本机没有收到，可能是系统通知被关闭或网络无法访问推送服务'
+      showFailToast({ message: error.value, duration: 6000 })
+    }
   } catch (err) {
     error.value = err instanceof Error ? err.message : '发送测试通知失败'
     showFailToast({ message: error.value, duration: 5000 })
     const status = await refreshStatus()
     enabled.value = status ? status.deviceEnabled : isLocallyEnabled()
   } finally {
+    offReceived()
+    offError()
     busy.value = false
   }
 }

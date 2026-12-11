@@ -54,7 +54,7 @@ self.addEventListener('message', (event) => {
 interface PushPayload {
   title?: string
   body?: string
-  data?: { url?: string; tag?: string }
+  data?: { url?: string; tag?: string; test?: boolean }
 }
 
 function parsePushPayload(event: PushEvent): PushPayload | null {
@@ -75,21 +75,23 @@ self.addEventListener('push', (event) => {
   const body = data.body || '你有新的评论消息'
   const tag = data.data?.tag || `push-${Date.now()}`
   const url = data.data?.url || '/comments'
-  event.waitUntil(handlePush(title, body, tag, url))
+  // 测试通知必须真的出现在系统通知栏，否则用户无法确认推送是否生效。
+  const forceSystem = data.data?.test === true
+  event.waitUntil(handlePush(title, body, tag, url, forceSystem))
 })
 
-async function handlePush(title: string, body: string, tag: string, url: string): Promise<void> {
+async function handlePush(title: string, body: string, tag: string, url: string, forceSystem = false): Promise<void> {
   // 只有「正在前台使用」的窗口才转成应用内提示；最小化、被遮挡或切到别的窗口时
   // 一律走系统通知，否则 Windows / Android 上会出现「推送已开启但通知栏什么都没有」。
   const clients = (await self.clients.matchAll({ type: 'window', includeUncontrolled: false })) as WindowClient[]
   const focused = clients.find((client) => client.focused && client.visibilityState === 'visible')
-  if (focused) {
+  if (focused && !forceSystem) {
     focused.postMessage({ type: 'haloquill-push', title, body, url, tag })
     return
   }
   try {
     // renotify / timestamp 在部分 TS lib 里尚未声明，但主流浏览器都支持。
-    const options: NotificationOptions & { renotify?: boolean; timestamp?: number } = {
+    const options: NotificationOptions & { renotify?: boolean; timestamp?: number; vibrate?: number[] } = {
       body,
       tag,
       // 同一 tag 的通知再次到达时重新提醒，避免被系统静默替换成旧通知。
@@ -98,11 +100,28 @@ async function handlePush(title: string, body: string, tag: string, url: string)
       badge: '/pwa-icon.svg',
       lang: 'zh-CN',
       timestamp: Date.now(),
+      // Android 上震动一下，避免通知静音时用户以为「没反应」。
+      vibrate: [80, 40, 80],
       data: { url },
     }
     await self.registration.showNotification(title, options)
-  } catch {
-    // 用户撤销通知权限或系统通知服务不可用时不要抛出，避免浏览器判定推送失败并退订。
+  } catch (error) {
+    // Android 13+ 等系统可能单独关闭 PWA 的通知权限：把原因回传给页面提示用户，
+    // 同时不抛出异常，避免浏览器判定推送失败并退订。
+    const message = error instanceof Error ? error.message : String(error)
+    const all = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) as WindowClient[]
+    for (const client of all) {
+      client.postMessage({ type: 'haloquill-push-error', message })
+    }
+  }
+  // 回执：让页面知道「推送确实到达了本机」，用于区分「没送达」和「送达但被系统静音」。
+  await notifyReceipt(tag)
+}
+
+async function notifyReceipt(tag: string): Promise<void> {
+  const clients = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) as WindowClient[]
+  for (const client of clients) {
+    client.postMessage({ type: 'haloquill-push-received', tag })
   }
 }
 

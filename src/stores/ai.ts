@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { AiModelLimit, AiProvider, AiSettings } from '../types'
+import type { AiProvider, AiSettings } from '../types'
 import { createCustomProvider, currentAiOwner, defaultAiSettings, encryptAiPayload } from '../lib/ai'
 
 const STORAGE_KEY = 'haloquill-ai-settings'
@@ -11,23 +11,8 @@ export interface SyncedAiConfig {
   activeProviderId?: string
   providers?: Array<Partial<AiProvider>>
   temperature?: number
-  maxTokens?: number
   keepVoice?: boolean
   deAi?: boolean
-}
-
-/** 校验并清理同步回来的模型长度信息，避免异常数据影响请求参数。 */
-function sanitizeModelLimits(value: unknown): Record<string, AiModelLimit> | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const result: Record<string, AiModelLimit> = {}
-  for (const [model, limit] of Object.entries(value as Record<string, unknown>)) {
-    if (!limit || typeof limit !== 'object' || Array.isArray(limit)) continue
-    const entry = limit as Record<string, unknown>
-    const input = typeof entry.input === 'number' && entry.input > 0 ? Math.floor(entry.input) : undefined
-    const output = typeof entry.output === 'number' && entry.output > 0 ? Math.floor(entry.output) : undefined
-    if (input || output) result[model] = { input, output }
-  }
-  return Object.keys(result).length ? result : undefined
 }
 
 /** 配置变化后触发账号级同步（延迟合并推送）。 */
@@ -67,7 +52,6 @@ function loadSettings(): AiSettings {
       activeProviderId: typeof parsed.activeProviderId === 'string' ? parsed.activeProviderId : defaults.activeProviderId,
       providers,
       temperature: clampNumber(parsed.temperature, defaults.temperature, 0, 2),
-      maxTokens: clampNumber(parsed.maxTokens, defaults.maxTokens, 128, 8192),
       keepVoice: parsed.keepVoice !== false,
       deAi: parsed.deAi !== false,
     }
@@ -122,7 +106,6 @@ export const useAiStore = defineStore('ai', () => {
       ...settings.value,
       ...patch,
       temperature: clampNumber(patch.temperature ?? settings.value.temperature, 0.7, 0, 2),
-      maxTokens: clampNumber(patch.maxTokens ?? settings.value.maxTokens, 2048, 128, 8192),
     }
     persist()
     notifyAccountSync()
@@ -269,7 +252,6 @@ export const useAiStore = defineStore('ai', () => {
           models: Array.isArray(remote.models) && remote.models.length
             ? remote.models.filter((model): model is string => typeof model === 'string')
             : provider.models,
-          modelLimits: sanitizeModelLimits(remote.modelLimits) ?? provider.modelLimits,
           hasKey: Boolean(remote.hasKey) || provider.hasKey,
         }
       })
@@ -283,7 +265,6 @@ export const useAiStore = defineStore('ai', () => {
           apiKey: '',
           model: typeof remote.model === 'string' ? remote.model : '',
           models: Array.isArray(remote.models) ? remote.models.filter((model): model is string => typeof model === 'string') : [],
-          modelLimits: sanitizeModelLimits(remote.modelLimits),
           hasKey: Boolean(remote.hasKey),
         })
       }
@@ -314,7 +295,6 @@ export const useAiStore = defineStore('ai', () => {
         models: Array.isArray(remote.models) && remote.models.length
           ? remote.models.filter((model): model is string => typeof model === 'string')
           : provider.models,
-        modelLimits: sanitizeModelLimits(remote.modelLimits) ?? provider.modelLimits,
         hasKey: provider.hasKey || Boolean(remote.hasKey),
         // 本机密钥不能被同步配置覆盖。
         apiKey: provider.apiKey,
@@ -332,7 +312,6 @@ export const useAiStore = defineStore('ai', () => {
         models: Array.isArray(remote.models)
           ? remote.models.filter((model): model is string => typeof model === 'string')
           : [],
-        modelLimits: sanitizeModelLimits(remote.modelLimits),
         hasKey: Boolean(remote.hasKey),
       })
     }
@@ -344,7 +323,6 @@ export const useAiStore = defineStore('ai', () => {
         : settings.value.activeProviderId,
       providers: merged,
       temperature: clampNumber(payload.temperature, settings.value.temperature, 0, 2),
-      maxTokens: clampNumber(payload.maxTokens, settings.value.maxTokens, 128, 8192),
       keepVoice: typeof payload.keepVoice === 'boolean' ? payload.keepVoice : settings.value.keepVoice,
       deAi: typeof payload.deAi === 'boolean' ? payload.deAi : settings.value.deAi,
     }

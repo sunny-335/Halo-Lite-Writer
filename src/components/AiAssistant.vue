@@ -504,10 +504,9 @@ function switchModel(model: string): void {
   ai.updateProvider(provider.id, { model })
 }
 
-function styleOptions(): { temperature: number; maxTokens: number; keepVoice: boolean; deAi: boolean } {
+function styleOptions(): { temperature: number; keepVoice: boolean; deAi: boolean } {
   return {
     temperature: ai.settings.temperature,
-    maxTokens: ai.settings.maxTokens,
     keepVoice: ai.settings.keepVoice,
     deAi: ai.settings.deAi,
   }
@@ -591,7 +590,6 @@ async function runCheck(): Promise<void> {
   const { signal, seq } = startRequest()
   try {
     issues.value = await checkParagraphs(providerOrThrow(), props.paragraphs, {
-      maxTokens: Math.max(2048, Math.min(ai.settings.maxTokens, 4000)),
       signal,
       onProgress: (done, total) => {
         progress.done = done
@@ -619,7 +617,6 @@ async function runTitles(): Promise<void> {
       content: props.contentText,
     }, {
       temperature: Math.max(0.6, ai.settings.temperature),
-      maxTokens: Math.min(ai.settings.maxTokens, 800),
       style: titleStyle.value,
       signal,
     })
@@ -644,7 +641,6 @@ async function runTaxonomy(): Promise<void> {
       tags: props.tags,
     }, {
       temperature: Math.min(0.5, ai.settings.temperature),
-      maxTokens: Math.min(ai.settings.maxTokens, 600),
       signal,
     })
     selectedCategories.value = new Set()

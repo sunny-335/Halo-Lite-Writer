@@ -146,7 +146,6 @@ export function defaultAiSettings(): AiSettings {
     activeProviderId: 'preset-deepseek',
     providers: AI_PROVIDER_PRESETS.map((preset) => ({ ...preset, apiKey: '' })),
     temperature: 0.7,
-    maxTokens: 2048,
     keepVoice: true,
     deAi: true,
   }
@@ -171,7 +170,6 @@ export interface ChatMessage {
 
 interface ChatOptions {
   temperature?: number
-  maxTokens?: number
   signal?: AbortSignal
 }
 
@@ -179,7 +177,6 @@ interface ChatPayload {
   model: string
   messages: ChatMessage[]
   temperature?: number
-  max_tokens?: number
   stream: false
 }
 
@@ -211,9 +208,9 @@ function readContent(payload: unknown): string {
   const nested = (content as { text?: unknown } | null)?.text
   if (typeof nested === 'string' && nested.trim()) return nested
   if (choice?.finish_reason === 'length') {
-    throw new Error('AI 输出被截断（达到最大输出长度），请在设置中调大「最大输出长度」后重试')
+    throw new Error('AI 输出被模型的最大输出长度截断，请分段处理或换用支持更长输出的模型')
   }
-  throw new Error('AI 返回内容为空，请检查所选模型是否支持对话接口，或在设置中调大最大输出长度后重试')
+  throw new Error('AI 返回内容为空，请检查所选模型是否支持对话接口，或换用其它模型后重试')
 }
 
 /** 通过本站服务端代理转发（规避浏览器跨域限制）；代理不可用时返回 null 由调用方直连。 */
@@ -254,48 +251,18 @@ async function requestDirect(provider: AiProvider, payload: ChatPayload, signal?
   }
 }
 
-/** 粗略估算 tokens：中文按 1 字 1 token，其它字符按 4 字符 1 token。 */
-function estimateTokens(text: string): number {
-  let cjk = 0
-  let other = 0
-  for (const char of text) {
-    if (/[\u3400-\u9fff\uf900-\ufaff]/.test(char)) cjk += 1
-    else other += 1
-  }
-  return Math.ceil(cjk + other / 4)
-}
-
 /** 调用 OpenAI 兼容的对话补全接口。 */
 export async function chatCompletion(provider: AiProvider, messages: ChatMessage[], options: ChatOptions = {}): Promise<string> {
   if (!provider.baseUrl.trim()) throw new Error('请先在设置中配置 AI 接口地址')
   if (!provider.apiKey.trim() && !provider.hasKey) throw new Error('请先在设置中填写 API Key')
   if (!provider.model.trim()) throw new Error('请先在设置中填写模型名称')
 
-  const outputLimit = provider.modelLimits?.[provider.model.trim()]?.output
-  const requestedTokens = options.maxTokens
-  const maxTokens = typeof outputLimit === 'number' && outputLimit > 0 && typeof requestedTokens === 'number'
-    ? Math.max(16, Math.min(requestedTokens, outputLimit))
-    : requestedTokens
-
+  // 不传 max_tokens：由供应商按模型自身的默认（最大）输出长度执行，避免手动限制把长文截断。
   const payload: ChatPayload = {
     model: provider.model.trim(),
     messages,
     temperature: options.temperature,
-    max_tokens: maxTokens,
     stream: false,
-  }
-
-  // 已知上下文窗口时提前拦截超长请求，避免上游返回晦涩的 400 错误。
-  const inputLimit = provider.modelLimits?.[provider.model.trim()]?.input
-  if (typeof inputLimit === 'number' && inputLimit > 0) {
-    const estimated = messages.reduce((sum, message) => sum + estimateTokens(message.content) + 4, 0)
-    const budget = inputLimit - (typeof maxTokens === 'number' ? maxTokens : 0)
-    if (budget <= 0) {
-      throw new Error(`当前模型上下文仅 ${inputLimit} tokens，放不下所需输出长度，请换用更大的模型`)
-    }
-    if (estimated > budget) {
-      throw new Error(`内容约 ${estimated} tokens，超出当前模型剩余上下文（${budget} tokens），请换用上下文更大的模型或分段处理`)
-    }
   }
 
   // 密钥已保存到本地服务器时只传供应商 ID，由服务器直接请求上游，密钥不回传浏览器。
@@ -324,7 +291,7 @@ export async function testAiProvider(provider: AiProvider): Promise<string> {
   return chatCompletion(provider, [
     { role: 'system', content: '你是一个连通性测试助手。' },
     { role: 'user', content: '请只回复两个字母：OK' },
-  ], { temperature: 0, maxTokens: 16 })
+  ], { temperature: 0 })
 }
 
 /** 服务器传输公钥缓存：只在当前页面内存中保存，避免每次上传都请求。 */
@@ -535,7 +502,6 @@ const POLISH_SYSTEM = '你是资深中文写作编辑，擅长在不改变原意
 
 export interface PolishOptions {
   temperature?: number
-  maxTokens?: number
   signal?: AbortSignal
   onProgress?: (done: number, total: number) => void
   /** 保留作者原有语气、用词习惯与句子结构，只提升通顺度 */
@@ -573,9 +539,6 @@ export async function polishArticle(provider: AiProvider, paragraphs: string[], 
   const labeled = paragraphs
     .map((text, order) => `【第 ${order + 1} 段】${text}`)
     .join('\n\n')
-  // 输出长度与正文相当，按字数估算实际所需 token，避免长文被截断（上限 8192）。
-  const chars = paragraphs.reduce((sum, text) => sum + text.length, 0)
-  const maxTokens = Math.min(8192, Math.max(options.maxTokens ?? 2048, Math.ceil(chars * 1.3) + 512))
   const raw = await chatCompletion(provider, [
     { role: 'system', content: POLISH_SYSTEM },
     {
@@ -594,7 +557,6 @@ export async function polishArticle(provider: AiProvider, paragraphs: string[], 
     },
   ], {
     temperature: options.temperature ?? 0.5,
-    maxTokens,
     signal: options.signal,
   })
 
@@ -637,7 +599,6 @@ export async function polishSelection(provider: AiProvider, text: string, option
     },
   ], {
     temperature: options.temperature ?? 0.5,
-    maxTokens: options.maxTokens,
     signal: options.signal,
   })
   const cleaned = raw.trim().replace(/^```[\s\S]*?\n/, '').replace(/```$/, '').trim()
@@ -667,7 +628,6 @@ export async function continueWriting(
     },
   ], {
     temperature: options.temperature ?? 0.8,
-    maxTokens: options.maxTokens ?? 800,
     signal: options.signal,
   })
   const cleaned = raw
@@ -726,8 +686,7 @@ export async function checkParagraphs(
           { role: 'user', content: prompt },
         ], {
           temperature: 0.1,
-          // 推理型模型可能把预算耗在思考上导致正文为空，失败时放大输出长度重试一次。
-          maxTokens: Math.min(8192, (options.maxTokens ?? 800) * (attempt + 1)),
+          // 偶发空响应时重试一次，避免整段校对直接失败。
           signal: options.signal,
         })
       } catch (error) {
@@ -833,7 +792,6 @@ export async function generateTitles(
     },
   ], {
     temperature: options.temperature ?? 0.8,
-    maxTokens: options.maxTokens ?? 800,
     signal: options.signal,
   })
   const parsed = extractJson(raw)
@@ -875,7 +833,6 @@ export async function suggestTaxonomies(
     },
   ], {
     temperature: options.temperature ?? 0.4,
-    maxTokens: options.maxTokens ?? 500,
     signal: options.signal,
   })
   const parsed = extractJson(raw)

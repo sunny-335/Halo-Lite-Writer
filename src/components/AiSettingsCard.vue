@@ -1,11 +1,17 @@
 <template>
   <section class="settings-card">
     <div class="flex items-start justify-between gap-3">
-      <div class="min-w-0">
+      <div class="min-w-0 flex-1">
         <h2 class="settings-title flex items-center gap-2"><Sparkles :size="16" /> AI 助手</h2>
         <p class="settings-desc">文章润色、选文润色、标题与分类标签生成。支持主流平台与自定义供应商；配置与密钥会加密保存在本地服务器，聊天由服务器直接请求上游。</p>
       </div>
-      <van-switch :model-value="ai.settings.enabled" size="20px" @update:model-value="(value: boolean) => ai.update({ enabled: value })" />
+      <!-- 开关固定宽度，避免长描述文字把它挤压变形或挤出卡片。 -->
+      <van-switch
+        class="shrink-0"
+        :model-value="ai.settings.enabled"
+        size="20"
+        @update:model-value="(value: boolean) => ai.update({ enabled: value })"
+      />
     </div>
 
     <div class="mt-4 flex flex-wrap gap-2">
@@ -73,21 +79,13 @@
           >{{ model }}</button>
         </span>
         <span v-else class="mt-1.5 block text-[11px] text-zinc-400">填好接口地址和密钥后会自动获取可用模型，也可以直接手动输入。</span>
-        <span v-if="limitText" class="mt-1.5 block text-[11px] text-zinc-400">当前模型：{{ limitText }}</span>
-        <span v-else-if="provider.models.length" class="mt-1.5 block text-[11px] text-zinc-400">该模型未提供长度信息，将按供应商实际限制执行。</span>
       </label>
 
-      <div class="grid gap-3 sm:grid-cols-2">
-        <label class="block">
-          <span class="settings-label">温度（0-2）</span>
-          <input :value="ai.settings.temperature" type="number" min="0" max="2" step="0.1" class="settings-input" @change="ai.update({ temperature: Number(($event.target as HTMLInputElement).value) })" />
-        </label>
-        <label class="block">
-          <span class="settings-label">最大输出长度</span>
-          <input :value="ai.settings.maxTokens" type="number" min="128" :max="maxOutputLimit" step="128" class="settings-input" @change="ai.update({ maxTokens: Number(($event.target as HTMLInputElement).value) })" />
-          <span v-if="currentLimit?.output" class="mt-1.5 block text-[11px] text-zinc-400">当前模型最大输出 {{ formatTokenCount(currentLimit.output) }} tokens，超出会自动按上限请求。</span>
-        </label>
-      </div>
+      <label class="block">
+        <span class="settings-label">温度（0-2）</span>
+        <input :value="ai.settings.temperature" type="number" min="0" max="2" step="0.1" class="settings-input" @change="ai.update({ temperature: Number(($event.target as HTMLInputElement).value) })" />
+        <span class="mt-1.5 block text-[11px] leading-5 text-zinc-400">数值越低越稳定，越高越发散。输出长度不再限制，由所选模型自身决定。</span>
+      </label>
 
       <div class="flex flex-wrap gap-2">
         <button type="button" class="secondary-button" :disabled="testing || !canTest" @click="testAndSave">
@@ -130,24 +128,6 @@ const canFetchModels = computed(() => Boolean(
   && provider.value.baseUrl.trim()
   && (provider.value.apiKey.trim() || provider.value.hasKey),
 ))
-/** 当前选中模型的长度限制（自动从供应商 /models 获取）。 */
-const currentLimit = computed(() => {
-  if (!provider.value) return undefined
-  return provider.value.modelLimits?.[provider.value.model.trim()]
-})
-const limitText = computed(() => {
-  const limit = currentLimit.value
-  if (!limit) return ''
-  const parts: string[] = []
-  if (limit.input) parts.push(`上下文 ${formatTokenCount(limit.input)} tokens`)
-  if (limit.output) parts.push(`最大输出 ${formatTokenCount(limit.output)} tokens`)
-  return parts.join(' · ')
-})
-const maxOutputLimit = computed(() => Math.max(128, Math.min(8192, currentLimit.value?.output ?? 8192)))
-
-function formatTokenCount(value: number): string {
-  return value >= 1000 ? `${Math.round(value / 1000)}K` : String(value)
-}
 
 onMounted(async () => {
   await ai.loadFromServer()
@@ -221,7 +201,7 @@ async function refreshModels(feedback: boolean): Promise<void> {
       if (feedback) showFailToast('该供应商没有返回可用模型，可手动输入模型名称')
       return
     }
-    ai.updateProvider(current.id, { models: result.models, modelLimits: result.limits })
+    ai.updateProvider(current.id, { models: result.models })
     // 当前模型为空时自动选中第一个可用模型；已有选择则保持不动。
     if (!current.model.trim()) ai.updateProvider(current.id, { model: result.models[0] })
     if (feedback) showSuccessToast(`已获取 ${result.models.length} 个可用模型`)

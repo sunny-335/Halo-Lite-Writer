@@ -104,8 +104,6 @@ export interface AiProvider {
   model: string
   /** 可选模型候选，来自预设或手动补充 */
   models: string[]
-  /** 每个模型的长度限制，随模型列表自动获取 */
-  modelLimits?: Record<string, AiModelLimit>
   /** 密钥已保存在本地服务器（浏览器不回传密钥，聊天由服务器直接发起） */
   hasKey?: boolean
 }
@@ -115,7 +113,6 @@ export interface AiSettings {
   activeProviderId: string
   providers: AiProvider[]
   temperature: number
-  maxTokens: number
   /** 润色时保留作者原有语气、用词与句法（默认开启） */
   keepVoice: boolean
   /** 改写时去除机械感、套话与过度排比（默认开启） */

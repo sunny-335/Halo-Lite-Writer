@@ -340,11 +340,27 @@ export interface NavigateMessage {
   path: string
 }
 
+/** 系统通知被拦截时由 Service Worker 回传的错误。 */
+export interface PushErrorMessage {
+  type: 'haloquill-push-error'
+  message: string
+}
+
+/** Service Worker 收到推送后的回执，用于区分「没送达」与「送达但被系统静音」。 */
+export interface PushReceivedMessage {
+  type: 'haloquill-push-received'
+  tag: string
+}
+
 type PushListener = (message: PushInAppMessage) => void
+type PushErrorListener = (message: PushErrorMessage) => void
+type PushReceivedListener = (message: PushReceivedMessage) => void
 type NavigateListener = (path: string) => void
 
 let bridgeInstalled = false
 const pushListeners = new Set<PushListener>()
+const pushErrorListeners = new Set<PushErrorListener>()
+const pushReceivedListeners = new Set<PushReceivedListener>()
 const navigateListeners = new Set<NavigateListener>()
 
 /** 页面可见时，SW 会把推送转成应用内消息（避免重复弹系统通知）。 */
@@ -352,6 +368,20 @@ export function onPushMessage(listener: PushListener): () => void {
   installBridge()
   pushListeners.add(listener)
   return () => pushListeners.delete(listener)
+}
+
+/** 系统通知展示失败（例如 Android 单独关闭了 PWA 的通知权限）时通知页面。 */
+export function onPushError(listener: PushErrorListener): () => void {
+  installBridge()
+  pushErrorListeners.add(listener)
+  return () => pushErrorListeners.delete(listener)
+}
+
+/** 推送到达设备时的回执（页面需要据此判断测试通知是否真的送达）。 */
+export function onPushReceived(listener: PushReceivedListener): () => void {
+  installBridge()
+  pushReceivedListeners.add(listener)
+  return () => pushReceivedListeners.delete(listener)
 }
 
 /** 点击系统通知时，SW 请求页面跳转到指定路径。 */
@@ -369,6 +399,10 @@ function installBridge(): void {
     if (!data || typeof data !== 'object') return
     if (data.type === 'haloquill-push') {
       for (const listener of pushListeners) listener(data as PushInAppMessage)
+    } else if (data.type === 'haloquill-push-error') {
+      for (const listener of pushErrorListeners) listener(data as PushErrorMessage)
+    } else if (data.type === 'haloquill-push-received') {
+      for (const listener of pushReceivedListeners) listener(data as PushReceivedMessage)
     } else if (data.type === 'haloquill-navigate') {
       const path = String((data as NavigateMessage).path || '/comments')
       for (const listener of navigateListeners) listener(path)

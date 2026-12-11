@@ -300,6 +300,8 @@ const upsertPushAccount = db.prepare(`
   ON CONFLICT(fingerprint) DO UPDATE SET
     site_url = excluded.site_url,
     token = excluded.token,
+    comment_watermark = excluded.comment_watermark,
+    thread_state = excluded.thread_state,
     updated_at = excluded.updated_at
 `)
 const deletePushAccount = db.prepare('DELETE FROM push_account WHERE fingerprint = ?')
@@ -380,10 +382,11 @@ setInterval(pruneStaleAccounts, 6 * 60 * 60 * 1000).unref()
  * 发现「创建时间晚于水位线」的新评论，或某条评论的待审核回复数/最后回复时间前进，
  * 就通过 Web Push 下发到该账号的所有活跃订阅。首次订阅只记录水位线，不推送历史。
  */
-// 环境变量非法（如填了非数字）时回落到默认 5 分钟，避免 NaN 让 setInterval 退化成死循环。
+// 环境变量非法（如填了非数字）时回落到默认 60 秒，避免 NaN 让 setInterval 退化成死循环。
+// 评论提醒需要尽量及时，默认 1 分钟一轮；实例多时可用 PUSH_POLL_INTERVAL_MS 调大。
 const PUSH_POLL_INTERVAL_MS = (() => {
   const configured = Number(process.env.PUSH_POLL_INTERVAL_MS)
-  return Number.isFinite(configured) && configured > 0 ? Math.max(60_000, configured) : 5 * 60 * 1000
+  return Number.isFinite(configured) && configured > 0 ? Math.max(30_000, configured) : 60_000
 })()
 const PUSH_COMMENT_SIZE = 30
 const PUSH_MAX_NOTIFY_PER_POLL = 4
@@ -438,15 +441,25 @@ async function fetchHaloCommentsForPoll(siteUrl, token) {
   const timer = setTimeout(() => controller.abort(), 15_000)
   try {
     const response = await fetch(url, {
-      headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+        // 部分站点前面的 WAF / CDN 会拦截没有浏览器标识的服务端请求，这里补一个常规 UA。
+        'User-Agent': 'Mozilla/5.0 (compatible; HaloQuill-Push/1.0)',
+        'Accept-Language': 'zh-CN,zh;q=0.9',
+      },
       signal: controller.signal,
     })
     if (!response.ok) {
-      console.warn(`[push] Halo 评论拉取失败 ${response.status}（${base}）`)
+      console.warn(`[push] Halo 评论拉取失败 ${response.status}（${base}），请检查令牌是否过期或站点是否有访问限制`)
       return null
     }
     const body = await response.json().catch(() => null)
-    return body && Array.isArray(body.items) ? body.items : []
+    if (!body || !Array.isArray(body.items)) {
+      console.warn(`[push] Halo 评论接口返回的不是预期 JSON（${base}），可能被 CDN / WAF 拦截或站点地址不正确`)
+      return null
+    }
+    return body.items
   } catch (error) {
     console.warn(`[push] Halo 评论拉取异常（${base}）：`, error instanceof Error ? error.message : error)
     return null
@@ -615,6 +628,7 @@ async function checkPushAccount(account) {
     thread_state: account.thread_state,
   })
   if (notifications.length > 0) {
+    console.log(`[push] 账号 ${account.fingerprint.slice(0, 8)} 发现 ${notifications.length} 条新消息，推送到 ${subs.length} 台设备`)
     await sendPushNotifications(subs, notifications)
   }
   try {
@@ -648,7 +662,7 @@ async function checkAllPushAccounts() {
   }
 }
 // 启动稍延迟再跑首轮，避免与数据库迁移、静态资源初始化抢资源；之后按间隔轮询。
-setTimeout(() => { void checkAllPushAccounts() }, 15_000).unref()
+setTimeout(() => { void checkAllPushAccounts() }, 5_000).unref()
 setInterval(() => { void checkAllPushAccounts() }, PUSH_POLL_INTERVAL_MS).unref()
 
 const MIME_TYPES = {
@@ -1382,16 +1396,18 @@ async function handlePushApi(req, res, segments, searchParams) {
     }
     const token = requireString(body.token, 4096, 'token')
     const now = new Date().toISOString()
-    // 已有水位线则保留（避免重推历史）；首次订阅留空，由首轮轮询以当前最新评论为基准。
+    // 已有水位线则保留（避免重推历史）；首次订阅以「订阅时刻」为基准，
+    // 这样订阅之后产生的评论下一轮就能推送，不会被首轮轮询的武装动作静默吞掉。
     // 切换了站点则必须重置：两个站点的评论时间没有可比性，沿用旧水位线会漏推。
     const existing = selectPushAccount.get(fingerprint)
     const siteChanged = Boolean(existing) && unseal(existing.site_url) !== siteUrl
+    const keepState = Boolean(existing) && !siteChanged
     upsertPushAccount.run(
       fingerprint,
       seal(siteUrl),
       seal(token),
-      siteChanged ? null : existing?.comment_watermark ?? null,
-      siteChanged ? null : existing?.thread_state ?? null,
+      keepState && existing?.comment_watermark ? existing.comment_watermark : now,
+      keepState ? existing?.thread_state ?? null : null,
       now,
     )
     upsertPushSub.run(fingerprint, endpoint, p256dh, auth, now)
@@ -1458,7 +1474,9 @@ async function handlePushApi(req, res, segments, searchParams) {
         JSON.stringify({
           title: 'HaloQuill 测试通知',
           body: '如果你在系统通知栏看到这条消息，说明推送工作正常。',
-          data: { url: '/comments', tag: 'push-test' },
+          // test: true 让 Service Worker 跳过「页面在前台就用应用内提示」的分支，
+          // 始终弹出系统通知；tag 带时间戳避免多次测试互相替换而看起来「没反应」。
+          data: { url: '/comments', tag: `push-test-${Date.now()}`, test: true },
         }),
         { TTL: 600, urgency: 'high' },
       )
