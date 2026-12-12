@@ -117,6 +117,9 @@
               <div class="mt-4 flex items-center justify-between border-t border-zinc-100 pt-4">
                 <span class="text-[11px] text-zinc-400">{{ formatDate(item.updatedAt) }}</span>
                 <div class="flex items-center gap-1">
+                  <button v-if="item.lastSyncedAt && item.postName" type="button" class="icon-button !h-9 !w-9" aria-label="主题预览" title="主题预览" @click.stop="openPreview(item)">
+                    <Eye :size="17" />
+                  </button>
                   <button type="button" class="icon-button !h-9 !w-9" aria-label="同步到 Halo" title="同步到 Halo" :disabled="item.syncStatus === 'syncing'" @click.stop="store.syncDraft(item.id)">
                     <CloudUpload :size="17" />
                   </button>
@@ -266,7 +269,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { ActionSheetAction } from 'vant'
 import { showConfirmDialog, showFailToast, showLoadingToast, showSuccessToast, showToast } from 'vant'
-import { ArrowRight, Check, CloudOff, CloudUpload, ExternalLink, FileUp, FolderTree, MoreHorizontal, Package, Plus, RefreshCw, RotateCcw, SquarePen, Trash2 } from 'lucide-vue-next'
+import { ArrowRight, Check, CloudOff, CloudUpload, ExternalLink, Eye, FileUp, FolderTree, MoreHorizontal, Package, Plus, RefreshCw, RotateCcw, SquarePen, Trash2 } from 'lucide-vue-next'
 
 type DraftAction = ActionSheetAction & { value: 'settings' | 'history' | 'comments' | 'compare' | 'export' | 'delete' }
 type RemoteAction = ActionSheetAction & { value: 'edit' | 'comments' | 'compare' | 'export' | 'publish' | 'unpublish' | 'delete' }
@@ -279,6 +282,7 @@ import type { Draft, HaloTaxonomy, ListedPost, PostSettingsValue } from '../type
 import { excerpt, formatDate, normalizeSiteUrl } from '../lib/utils'
 import { buildExportFileName, downloadBlob, draftToMarkdown, draftsToZip, EXPORT_NAME_FIELDS, markdownToDraft, type ExportNameField } from '../lib/markdown'
 import {
+  buildPostPreviewUrl,
   deleteRemotePost,
   fetchPostContent,
   fetchRemotePost,
@@ -534,6 +538,16 @@ async function openDraft(id: string): Promise<void> {  try {
   } catch (error) {
     showFailToast(error instanceof Error ? error.message : '无法打开草稿')
   }
+}
+
+/** 打开 Halo 主题预览：已同步到 Halo 的草稿可在新标签页用当前主题查看渲染效果。 */
+function openPreview(draft: Draft): void {
+  if (!draft.postName || !settings.isConfigured) return
+  // 预览展示的是 Halo 上已保存的版本；本地还有未同步改动时先提示，避免误以为看到的是最新内容。
+  if (draft.syncStatus === 'local') {
+    showToast('预览的是上次同步到 Halo 的版本，未同步的本地改动暂不显示')
+  }
+  window.open(buildPostPreviewUrl(settings.config.siteUrl, draft.postName), '_blank', 'noopener,noreferrer')
 }
 
 function moreActions(draft: Draft): void {

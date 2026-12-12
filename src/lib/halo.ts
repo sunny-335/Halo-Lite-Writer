@@ -45,6 +45,15 @@ export function assertConnection(settings: HaloSettings): void {
   if (!settings.token.trim()) throw new HaloApiError('请先登录并配置个人访问令牌')
 }
 
+/**
+ * 构造 Halo 文章的主题预览地址：未发布的草稿也能通过该地址用当前主题渲染预览，
+ * 需要在同一浏览器登录 Halo 控制台（与 Halo 原生编辑器的「预览」行为一致）。
+ * 形如 https://example.com/preview/posts/{postName}
+ */
+export function buildPostPreviewUrl(siteUrl: string, postName: string): string {
+  return `${normalizeSiteUrl(siteUrl)}/preview/posts/${encodeURIComponent(postName)}`
+}
+
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
   body?: unknown

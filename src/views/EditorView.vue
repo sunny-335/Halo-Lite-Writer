@@ -12,6 +12,7 @@
         <span class="mr-1 shrink-0 text-[11px] text-zinc-400">{{ characterCount }} 字</span>
         <button type="button" class="header-icon" aria-label="AI 助手" title="AI 助手" @click="openAi"><Sparkles :size="19" stroke-width="1.8" /></button>
         <button type="button" class="header-icon" aria-label="文章设置" title="文章设置" @click="showPostSettings = true"><Settings2 :size="19" stroke-width="1.8" /></button>
+        <button v-if="canPreview" type="button" class="header-icon md:!w-auto md:gap-2 md:px-3" aria-label="主题预览" title="在当前主题中预览（需浏览器已登录 Halo 控制台）" @click="openPreview"><Eye :size="19" stroke-width="1.8" /><span class="hidden text-xs font-medium md:inline">预览</span></button>
         <button type="button" class="header-icon md:!w-auto md:gap-2 md:px-3" aria-label="保存到 Halo" title="保存到 Halo" :disabled="draft?.syncStatus === 'syncing'" @click="saveToHalo"><CloudUpload :size="19" stroke-width="1.8" /><span class="hidden text-xs font-medium md:inline">保存</span></button>
         <button type="button" class="ml-1 h-10 rounded-xl bg-zinc-900 px-4 text-xs font-medium text-white shadow-sm transition hover:bg-zinc-700 disabled:opacity-40" :disabled="draft?.syncStatus === 'syncing'" @click="publish">发布</button>
       </div>
@@ -150,7 +151,7 @@ import TableHeader from '@tiptap/extension-table-header'
 import TableCell from '@tiptap/extension-table-cell'
 import TextAlign from '@tiptap/extension-text-align'
 import { showConfirmDialog, showFailToast, showSuccessToast, showToast } from 'vant'
-import { CloudUpload, Settings2, X, ArrowLeft, Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, Type, ImagePlus as ImagePlusIcon, Images as ImagesIcon, Video as VideoIcon, Music as MusicIcon, Globe, Table2 as TableIcon, SquareCode, TextQuote, Minus, List, ListOrdered, ListChecks, Paperclip, Sparkles } from 'lucide-vue-next'
+import { CloudUpload, Settings2, X, ArrowLeft, Eye, Heading1, Heading2, Heading3, Heading4, Heading5, Heading6, Type, ImagePlus as ImagePlusIcon, Images as ImagesIcon, Video as VideoIcon, Music as MusicIcon, Globe, Table2 as TableIcon, SquareCode, TextQuote, Minus, List, ListOrdered, ListChecks, Paperclip, Sparkles } from 'lucide-vue-next'
 // 附件库体积较大（含上传、预览、排序逻辑），按需异步加载，编辑器首屏不再为它付出解析成本。
 const AttachmentLibrary = defineAsyncComponent(() => import('../components/AttachmentLibrary.vue'))
 import EditorToolbar from '../components/EditorToolbar.vue'
@@ -172,7 +173,7 @@ import { FontSize, LineHeight } from '../editor/typography'
 import type { Draft, EditorCommand, EditorToolbarState, HaloAttachment, HaloTaxonomy, PostSettingsValue } from '../types'
 import { useDraftStore } from '../stores/drafts'
 import { useSettingsStore } from '../stores/settings'
-import { fetchTaxonomies, createTaxonomy } from '../lib/halo'
+import { buildPostPreviewUrl, fetchTaxonomies, createTaxonomy } from '../lib/halo'
 import { uploadAttachment } from '../lib/uploader'
 import { matchesShortcut, SHORTCUT_DEFINITIONS } from '../lib/shortcuts'
 import { dialogConfirmColor } from '../stores/theme'
@@ -378,6 +379,11 @@ const saveLabel = computed(() => {
   if (current.syncStatus === 'error') return '本机已保存 · Halo 同步失败'
   return current.lastSyncedAt ? '本机已保存 · 有未同步修改' : '本机已保存 · 尚未同步到 Halo'
 })
+
+/** 已同步到 Halo 的草稿才能打开主题预览：需要文章名与站点地址。 */
+const canPreview = computed(() => Boolean(
+  draft.value?.lastSyncedAt && draft.value?.postName && settings.isConfigured,
+))
 
 function updateEditorState(instance: Editor): void {
   toolbarState.bold = instance.isActive('bold')
@@ -984,6 +990,17 @@ async function backToArticles(): Promise<void> {
   window.clearTimeout(saveTimer)
   await store.persistCurrent()
   await router.push({ name: 'drafts' })
+}
+
+/** 打开 Halo 主题预览：未发布的草稿也能用当前主题渲染查看效果。 */
+function openPreview(): void {
+  const current = draft.value
+  if (!current || !canPreview.value) return
+  // 预览展示的是 Halo 上已保存的版本；本地还有未同步改动时先提示，避免误以为看到的是最新内容。
+  if (current.syncStatus === 'local') {
+    showToast('预览的是上次同步到 Halo 的版本，未同步的本地改动暂不显示')
+  }
+  window.open(buildPostPreviewUrl(settings.config.siteUrl, current.postName), '_blank', 'noopener,noreferrer')
 }
 
 async function saveToHalo(): Promise<void> {
